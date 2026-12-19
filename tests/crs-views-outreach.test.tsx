@@ -408,7 +408,7 @@ describe("OutreachFlow", () => {
 
     // Retry: the server job can still fail; its error stays
     await user.click(screen.getByRole("button", { name: "Try again for Sofia Test" }));
-    await waitFor(() => expect(api.retry).toHaveBeenCalledWith("d3"));
+    await waitFor(() => expect(api.retry).toHaveBeenCalledWith("d3", expect.any(String)));
     expect(screen.getByTestId("count-Couldn't draft").textContent).toBe("1");
     expect(within(screen.getByTestId("draft-st-3")).getByText(/sample failure/)).toBeTruthy();
 

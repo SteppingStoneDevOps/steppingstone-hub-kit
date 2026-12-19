@@ -75,6 +75,7 @@ export interface OutreachFlowApi {
   /** POST /outreach/drafts/{id}/retry. The hub reads the draft back so the new text shows without a reload. */
   retry(
     draftId: string,
+    jobId: string,
   ): Promise<{ draft_id: string; status: string; subject?: string | null; body?: string | null; error?: string | null }>;
   /** GET /outreach/jobs/{id}/export: the approved messages as CSV text. */
   exportCsv(jobId: string): Promise<string>;
@@ -312,7 +313,7 @@ export function OutreachFlow({
   function retry(d: CrsOutreachDraft) {
     if (live && api) {
       void act(async () => {
-        const r = await api.retry(d.draft_id);
+        const r = await api.retry(d.draft_id, job?.job_id ?? "");
         const state = asState(r.status, "draft");
         if (state === "failed") {
           update(d.draft_id, { state, error: r.error ?? d.error ?? "The draft couldn't be made again." });
