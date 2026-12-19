@@ -9,7 +9,9 @@
  *    has ended: the user signs in to the hub again.
  *
  * Neither token is ever returned to a caller that could hand it to the browser, put on a URL, or
- * logged: errors carry a kind and an HTTP status, never a token or a response body.
+ * logged: errors carry a kind and an HTTP status, never a token. The one piece of a response body an error
+ * carries is the outreach API's own `{"error": "..."}` text (`serverMessage`), which CRS writes for people to
+ * read (for example "Drafting with Stella isn't switched on yet. ...").
  */
 import type { CrsPage, CrsScope } from "../crs/types";
 
@@ -27,11 +29,14 @@ export type CrsErrorKind =
 export class CrsError extends Error {
   readonly kind: CrsErrorKind;
   readonly status: number | null;
-  constructor(kind: CrsErrorKind, message: string, status: number | null = null) {
+  /** Outreach API only: CRS's `{"error": "..."}` text, written for staff to read. */
+  readonly serverMessage: string | null;
+  constructor(kind: CrsErrorKind, message: string, status: number | null = null, serverMessage: string | null = null) {
     super(message);
     this.name = "CrsError";
     this.kind = kind;
     this.status = status;
+    this.serverMessage = serverMessage;
   }
 }
 
@@ -81,7 +86,8 @@ export interface CrsClient {
   readonly outreachOn: boolean;
   /**
    * Call the outreach API with the CRS token. JSON in and out; `text` for the CSV export. A 4xx/5xx raises
-   * CrsError (`unavailable`, with the status) except 401 (re-sign-in once) and 403 (`not_available`).
+   * CrsError (`unavailable`, with the status and CRS's `error` text as `serverMessage`) except 401 (re-sign-in
+   * once) and 403 (`not_available`).
    */
   outreach<T>(method: "GET" | "POST" | "PATCH", path: string, opts?: { body?: unknown; query?: CrsQuery; text?: boolean }): Promise<T>;
 }
@@ -214,7 +220,7 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
     path: string,
     query: CrsQuery | undefined,
     count: boolean,
-    init: { method?: string; body?: unknown; base?: string; accept?: string } = {},
+    init: { method?: string; body?: unknown; base?: string; accept?: string; readErrorMessage?: boolean } = {},
   ): Promise<Response> {
     const url = `${init.base ?? apiUrl}/${path.replace(/^\/+/, "")}${buildQuery(query)}`;
     const attempt = async (s: CachedSession): Promise<Response> => {
@@ -239,7 +245,10 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
     if (res.status === 401) res = await attempt(await getSession(true));
     if (res.status === 401) throw new CrsError("session_ended", "CRS refused the token after a fresh sign-in", 401);
     if (res.status === 403) throw new CrsError("not_available", `CRS refused the read (${path})`, 403);
-    if (!res.ok) throw new CrsError("unavailable", `CRS read failed (${path}, ${res.status})`, res.status);
+    if (!res.ok) {
+      const said = init.readErrorMessage ? await errorText(res) : null;
+      throw new CrsError("unavailable", `CRS read failed (${path}, ${res.status})`, res.status, said);
+    }
     return res;
   }
 
@@ -269,8 +278,19 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
         body: o.body,
         base: outreachUrl,
         accept: o.text ? "text/csv" : "application/json",
+        readErrorMessage: true,
       });
       return (o.text ? await res.text() : await res.json()) as T;
     },
   };
+}
+
+/** The outreach API's `{"error": "..."}` text, if the reply has one (capped; never anything else). */
+async function errorText(res: Response): Promise<string | null> {
+  try {
+    const j = (await res.json()) as { error?: unknown };
+    return typeof j.error === "string" && j.error.trim() ? j.error.trim().slice(0, 500) : null;
+  } catch {
+    return null;
+  }
 }

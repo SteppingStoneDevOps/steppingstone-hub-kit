@@ -3,9 +3,9 @@
  *
  * Every function returns `{ sample, data }`. Since CRS's 18 Dec reads (db/schema 140-190) almost everything is
  * real (`sample: false`); what's left as sample is listed in crs-data-needs.md (package root):
- *   - outreach actions while the outreach API is off (QA): drafts, jobs, review, export run on fixtures in the
- *     API's own shapes. Setting CRS_OUTREACH_URL switches them to the real calls (outreach/api.py) with no
- *     screen change;
+ *   - outreach actions when the hub has no CRS_OUTREACH_URL: drafts, jobs, review, export run on fixtures in
+ *     the API's own shapes. With CRS_OUTREACH_URL set they are the real calls (outreach/api.py). Drafting with
+ *     Stella can still be off in a lane (503): the compose screen then says so and staff write the broadcast;
  *   - the settings screens fall back to the reference package only if CRS returns no active configuration.
  *
  * Fixture values are deterministic per id (seeded), so a page renders the same on every load.
@@ -15,6 +15,7 @@ import type {
   CrsApiDraftRow,
   CrsApiJob,
   CrsArea,
+  CrsBroadcastDraft,
   CrsBroadcastDraftResponse,
   CrsCalendarTerm,
   CrsConfigPreviewRow,
@@ -33,7 +34,7 @@ import type {
   CrsThresholds,
   Sample,
 } from "../crs/types";
-import type { CrsClient, CrsQuery } from "./client";
+import { isCrsError, type CrsClient, type CrsQuery } from "./client";
 import { fillMergeFields } from "../crs/views/outreachShared";
 import { REFERENCE_CONFIG_VERSION, REFERENCE_GRID, REFERENCE_THRESHOLDS } from "./referenceConfig";
 import {
@@ -182,7 +183,7 @@ export async function getOutreachEffect(
 
 // ---------------------------------------------------------------------------------------------------
 // School insights (real: v_school_activity, v_school_activity_by_area, v_school_foundation,
-// rpc/outreach_effect_summary). Imported and signed-in counts need platform inputs CRS doesn't have: null.
+// rpc/outreach_effect_summary). Imported and signed-in come from v_school_activity (220); null if not served.
 // ---------------------------------------------------------------------------------------------------
 
 export async function getSchoolInsights(
@@ -217,8 +218,8 @@ export async function getSchoolInsights(
   const e = effect.find((x) => x.school_id === schoolId);
   return real({
     scored: num(mine?.scored_students),
-    imported: null,
-    signedIn: null,
+    imported: mine?.imported == null ? null : num(mine.imported),
+    signedIn: mine?.imported_signed_in == null ? null : num(mine.imported_signed_in),
     active30: num(mine?.active_30d),
     active30AllSchoolsPct: pctOf(allActive, allScored),
     notStarted: num(mine?.not_started),
@@ -329,17 +330,38 @@ Reply to this email and I'll help you pick where to start.
 {{sender_name}}
 Career Services, {{school_name}}`;
 
-/** Draft one message for a group (POST /outreach/broadcast-drafts). Call again for a fresh draft. */
+/** What staff start from when Stella drafting is off: the greeting and sign-off, the rest theirs to write. */
+export const STAFF_BROADCAST_START = `Hi {{first_name}},
+
+
+
+{{sender_name}}
+Career Services, {{school_name}}`;
+
+/** CRS's own words, should a 503 come back without them. */
+const STELLA_OFF_FALLBACK = "Drafting with Stella isn't switched on yet. Write the message and send it as one message for the group.";
+
+/**
+ * Draft one message for a group (POST /outreach/broadcast-drafts). Call again for a fresh draft. A 503 means
+ * drafting with Stella is off in this lane: the answer is then a blank start and CRS's message (`stellaOff`).
+ */
 export async function draftBroadcast(
   client: CrsClient,
   groupId: string,
   target: Omit<OutreachTargetInput, "groupId"> & { senderName?: string | null } = {},
-): Promise<Sample<{ subject: string; body: string }>> {
+): Promise<Sample<CrsBroadcastDraft>> {
   if (client.outreachOn) {
-    const r = await client.outreach<CrsBroadcastDraftResponse>("POST", "outreach/broadcast-drafts", {
-      body: { ...targetBody({ groupId, ...target }), ...(target.senderName ? { sender_name: target.senderName } : {}) },
-    });
-    return real({ subject: r.subject, body: r.body });
+    try {
+      const r = await client.outreach<CrsBroadcastDraftResponse>("POST", "outreach/broadcast-drafts", {
+        body: { ...targetBody({ groupId, ...target }), ...(target.senderName ? { sender_name: target.senderName } : {}) },
+      });
+      return real({ subject: r.subject, body: r.body });
+    } catch (err) {
+      if (isCrsError(err) && err.status === 503) {
+        return real({ subject: "", body: STAFF_BROADCAST_START, stellaOff: err.serverMessage ?? STELLA_OFF_FALLBACK });
+      }
+      throw err;
+    }
   }
   return sample({ subject: BROADCAST_SUBJECT, body: BROADCAST_BODY });
 }
@@ -445,21 +467,30 @@ export async function startOutreachJob(
   });
 }
 
-/** PATCH /outreach/drafts/{id}: edit subject/body, or approve. Returns the draft's new state. */
+const byNameField = (byName?: string | null) => (byName?.trim() ? { by_name: byName.trim() } : {});
+
+/**
+ * PATCH /outreach/drafts/{id}: edit subject/body, or approve. Returns the draft's new state. `byName` is the
+ * signed-in staff member's display name (the hub reads it from its own session, never from the browser).
+ */
 export async function editOutreachDraft(
   client: CrsClient,
   draftId: string,
   change: { subject?: string; body?: string; approve?: boolean },
+  byName?: string | null,
 ): Promise<{ draft_id: string; status: string }> {
-  return client.outreach("PATCH", `outreach/drafts/${encodeURIComponent(draftId)}`, { body: change });
+  return client.outreach("PATCH", `outreach/drafts/${encodeURIComponent(draftId)}`, {
+    body: { ...change, ...byNameField(byName) },
+  });
 }
 
-/** POST /outreach/jobs/{id}/approve-all. */
+/** POST /outreach/jobs/{id}/approve-all. `byName` as for editOutreachDraft. */
 export async function approveAllOutreachDrafts(
   client: CrsClient,
   jobId: string,
+  byName?: string | null,
 ): Promise<{ job_id: string; approved: number; review: CrsReviewCounts }> {
-  return client.outreach("POST", `outreach/jobs/${encodeURIComponent(jobId)}/approve-all`);
+  return client.outreach("POST", `outreach/jobs/${encodeURIComponent(jobId)}/approve-all`, { body: byNameField(byName) });
 }
 
 /**
@@ -498,11 +529,16 @@ export async function previewBroadcast(
 
 /**
  * GET /outreach/jobs/{id}/export: the approved messages as CSV, marked exported. `again` re-downloads what was
- * exported, unchanged, recording nothing.
+ * exported, unchanged, recording nothing. `byName` is recorded as the exporter (actor_name).
  */
-export async function exportOutreachCsv(client: CrsClient, jobId: string, opts: { again?: boolean } = {}): Promise<string> {
+export async function exportOutreachCsv(
+  client: CrsClient,
+  jobId: string,
+  opts: { again?: boolean; byName?: string | null } = {},
+): Promise<string> {
+  const q: CrsQuery = { ...(opts.again ? { again: "true" } : {}), ...byNameField(opts.byName) };
   return client.outreach<string>("GET", `outreach/jobs/${encodeURIComponent(jobId)}/export`, {
-    query: opts.again ? { again: "true" } : undefined,
+    query: Object.keys(q).length ? q : undefined,
     text: true,
   });
 }

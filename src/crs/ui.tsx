@@ -122,6 +122,8 @@ export interface StudentListParams {
   group?: string;
   q?: string;
   outcome?: string;
+  /** Part of a major (210), matched case-insensitively. */
+  major?: string;
   page?: number;
 }
 
@@ -135,9 +137,9 @@ function qs(params: Record<string, string | number | undefined | null>): string 
 export const crsRoutes = {
   overview: (base: string) => base,
   students: (base: string, f: StudentListParams = {}) =>
-    `${base}/students${qs({ year: f.year, status: f.status, group: f.group, q: f.q, outcome: f.outcome, page: f.page && f.page > 1 ? f.page : undefined })}`,
+    `${base}/students${qs({ year: f.year, status: f.status, group: f.group, q: f.q, outcome: f.outcome, major: f.major, page: f.page && f.page > 1 ? f.page : undefined })}`,
   studentsCsv: (base: string, f: StudentListParams = {}) =>
-    `${base}/students/csv${qs({ year: f.year, status: f.status, group: f.group, q: f.q, outcome: f.outcome })}`,
+    `${base}/students/csv${qs({ year: f.year, status: f.status, group: f.group, q: f.q, outcome: f.outcome, major: f.major })}`,
   student: (base: string, studentId: string) => `${base}/students/${encodeURIComponent(studentId)}`,
   outreach: (base: string) => `${base}/outreach`,
   outreachJob: (base: string, jobId: string) => `${base}/outreach/${encodeURIComponent(jobId)}`,
@@ -161,6 +163,7 @@ export function parseStudentListParams(sp: Record<string, string | string[] | un
     group: one("group") || undefined,
     q: one("q") || undefined,
     outcome: one("outcome") || undefined,
+    major: one("major")?.trim() || undefined,
     page: Number.isFinite(page) && page > 1 ? Math.floor(page) : 1,
   };
 }

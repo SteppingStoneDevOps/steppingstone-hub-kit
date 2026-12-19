@@ -180,6 +180,8 @@ export function StudentDetailView({
               <TitleTag className="font-display text-2xl font-bold text-fg">{name}</TitleTag>
               <div className="mt-1.5 flex flex-wrap gap-2">
                 <Badge>{yearLabel(student.program_year, student.year_unknown)}</Badge>
+                {student.graduation_year ? <Badge>Class of {student.graduation_year}</Badge> : null}
+                {student.major ? <Badge>{student.major}</Badge> : null}
                 {student.outcome_status ? <Badge tone="indigo">{student.outcome_status}</Badge> : null}
               </div>
               <p className="mt-1.5 text-sm break-words text-muted">

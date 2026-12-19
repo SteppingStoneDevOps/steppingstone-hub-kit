@@ -62,6 +62,11 @@ export interface CrsResultRow {
   /** The student's last counted action (140). */
   last_active_at: string | null;
   last_activity_label: string | null;
+  /** From the platform's profile sync (210). Sparse until the platform re-sends existing students. */
+  major?: string | null;
+  /** The student file's year, else the portfolio graduation date; null = year unknown (210). */
+  graduation_year?: number | null;
+  graduation_year_source?: "university_file" | "profile" | null;
 }
 
 /** v_schools: one row per school the caller can see. */
@@ -170,6 +175,9 @@ export interface CrsOutreachMessageRow {
   /** Staff edited the draft before approving it (160). */
   edited: boolean | null;
   approved_at: string | null;
+  /** Who edited and who approved the draft, as the hub sent by_name (200). */
+  edited_by_name?: string | null;
+  approved_by_name?: string | null;
 }
 
 /** v_outreach_jobs: one row per job that has exported messages. */
@@ -284,7 +292,7 @@ export interface CrsOutreachEffect {
 }
 
 export interface CrsSchoolInsights {
-  /** Scored students (CRS can't count imported or signed-in students yet: null). */
+  /** Scored students; imported = active students the university imported, signedIn = of those, signed in (220). */
   scored: number;
   imported: number | null;
   signedIn: number | null;
@@ -502,6 +510,9 @@ export interface CrsSchoolActivityRow {
   scored_students: number;
   active_30d: number;
   not_started: number;
+  /** 220: active students the university imported, and of those how many have signed in. */
+  imported?: number | null;
+  imported_signed_in?: number | null;
 }
 
 /** v_school_activity_by_area. */
@@ -593,6 +604,16 @@ export interface CrsGroupContextResponse {
 }
 
 /** POST /outreach/broadcast-drafts. */
+/**
+ * A broadcast draft for the compose screen. `stellaOff` carries CRS's message when drafting with Stella isn't
+ * switched on in this lane (503 on broadcast-drafts): staff write the message themselves.
+ */
+export interface CrsBroadcastDraft {
+  subject: string;
+  body: string;
+  stellaOff?: string | null;
+}
+
 export interface CrsBroadcastDraftResponse {
   request_id: string;
   subject: string;
@@ -613,6 +634,8 @@ export interface CrsApiDraftRow {
   edited_at: string | null;
   approved_by: string | null;
   approved_at: string | null;
+  edited_by_name?: string | null;
+  approved_by_name?: string | null;
 }
 
 /** Review tallies (GET /outreach/jobs/{id} `review`, approve-all). */

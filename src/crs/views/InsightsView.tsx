@@ -59,11 +59,21 @@ export function InsightsView({ schoolName, mix, allSchools, insights }: Insights
           {sample ? <SampleDataNote /> : null}
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile
-            label="Scored students"
-            value={String(d.scored)}
-            sub="Signed-in and imported counts need the platform's import data."
-          />
+          {d.imported == null || d.signedIn == null ? (
+            <Tile
+              label="Scored students"
+              value={String(d.scored)}
+              sub="Signed-in and imported counts need the platform's import data."
+            />
+          ) : d.imported === 0 ? (
+            <Tile label="Signed in, of imported" value="—" sub={`No students imported yet · ${d.scored} scored`} />
+          ) : (
+            <Tile
+              label="Signed in, of imported"
+              value={`${pct(d.signedIn, d.imported)}%`}
+              sub={`${d.signedIn} of ${d.imported} imported · ${d.scored} scored`}
+            />
+          )}
           <Tile
             label="Active, last 30 days"
             value={`${pct(d.active30, d.scored)}%`}

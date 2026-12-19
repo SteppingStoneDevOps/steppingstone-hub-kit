@@ -3,8 +3,9 @@
  * is a link or a GET form, so the list works without JavaScript; the hub reads the same params with
  * `parseStudentListParams` and pages on the server.
  *
- * Left out of the design on purpose: Major and Classes columns, the ID line, the class
- * filter (CRS has none of those fields; classes are out of scope).
+ * Left out of the design on purpose: the Classes column, the ID line and the class filter (CRS has no
+ * student ID number; classes are out of scope). Major is CRS's since 210 (sparse until the platform re-sends
+ * profiles).
  */
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download, Mail, Search, Users } from "lucide-react";
@@ -84,7 +85,7 @@ export function StudentListView({
         .join(" · ") || "All students";
 
   // Chip links keep the search, year and outcome filters and drop the page.
-  const keep = { year: params.year, q: params.q, outcome: params.outcome };
+  const keep = { year: params.year, q: params.q, outcome: params.outcome, major: params.major };
   const allCount = mix.scored + mix.yearUnknown;
 
   const showOutreach = Boolean(canStartOutreach && params.group && groupRow?.outreach);
@@ -137,7 +138,7 @@ export function StudentListView({
           })}
           <li>
             <Link
-              href={crsRoutes.students(base, { q: params.q, outcome: params.outcome, year: "unknown" })}
+              href={crsRoutes.students(base, { q: params.q, outcome: params.outcome, major: params.major, year: "unknown" })}
               className={cn(chip, yearUnknown && chipOn)}
               aria-current={yearUnknown ? "true" : undefined}
             >
@@ -211,6 +212,10 @@ export function StudentListView({
             ))}
           </Select>
         </div>
+        <div className="w-48">
+          <Label htmlFor="crs-students-major">Major</Label>
+          <Input id="crs-students-major" type="search" name="major" defaultValue={params.major ?? ""} />
+        </div>
         <button type="submit" className={ghostLink}>
           Apply
         </button>
@@ -235,7 +240,7 @@ export function StudentListView({
             icon={Users}
             headingLevel={2}
             title="No students match these filters"
-            description="Try another status, year or outcome status, or clear the search."
+            description="Try another status, year, outcome status or major, or clear the search."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -247,6 +252,7 @@ export function StudentListView({
                 <tr className="border-b border-border-soft bg-panel-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
                   <th scope="col" className="px-4 py-3">Student</th>
                   <th scope="col" className="px-4 py-3">Year</th>
+                  <th scope="col" className="px-4 py-3">Major</th>
                   <th scope="col" className="px-4 py-3">Status</th>
                   <th scope="col" className="px-4 py-3">Engagement group</th>
                   <th scope="col" className="px-4 py-3">Outcome this year</th>
@@ -265,6 +271,7 @@ export function StudentListView({
                       {r.email ? <div className="text-xs text-muted">{r.email}</div> : null}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-fg">{yearLabel(r.program_year, r.year_unknown)}</td>
+                    <td className="px-4 py-3 text-fg">{r.major ?? <span className="text-faint">—</span>}</td>
                     <td className="px-4 py-3">
                       {r.status ? <StatusBadge status={r.status} /> : <span className="text-muted">No status</span>}
                     </td>

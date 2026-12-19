@@ -100,8 +100,16 @@ export function OutreachDetailMessages({
           </div>
         </dl>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-          {selected.edited ? <span>Edited before approval</span> : null}
-          {selected.approved_at ? <span>Approved {formatDateTime(selected.approved_at)}</span> : null}
+          {selected.edited ? (
+            <span>Edited before approval{selected.edited_by_name ? ` by ${selected.edited_by_name}` : ""}</span>
+          ) : null}
+          {selected.approved_at ? (
+            <span>
+              {selected.approved_by_name
+                ? `Approved by ${selected.approved_by_name}, ${formatDateTime(selected.approved_at)}`
+                : `Approved ${formatDateTime(selected.approved_at)}`}
+            </span>
+          ) : null}
           <span>Exported {formatDateTime(selected.sent_at)}</span>
           <Link
             href={crsRoutes.student(base, selected.student_id)}
