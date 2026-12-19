@@ -58,11 +58,6 @@ const chip =
 const chipOn = "border-indigo bg-indigo/15 font-semibold text-fg";
 
 /** The list URL's query string without the page, for the CSV link. */
-function csvHref(base: string, p: StudentListParams): string {
-  const list = crsRoutes.students(base, { ...p, page: undefined });
-  return `${base}/students/csv${list.slice(`${base}/students`.length)}`;
-}
-
 export function StudentListView({
   base,
   params,
@@ -218,7 +213,7 @@ export function StudentListView({
           Apply
         </button>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Link href={csvHref(base, params)} className={ghostLink}>
+          <Link href={crsRoutes.studentsCsv(base, params)} className={ghostLink}>
             <Download aria-hidden className="size-4" /> Export CSV
           </Link>
           {showOutreach && params.group ? (
