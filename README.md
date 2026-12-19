@@ -82,6 +82,17 @@ Raise Your Hand slot drops below the title or a long name at 320px instead of wi
   use it. With the light tokens brand `#05698f`, green `#057064`, yellow `#7f5408`, red `#c0253f`,
   muted `#526178` every chip is at least 4.95:1 on bg, panel and panel-2 in both themes.
 
+## CRS: outreach to any group and to Year-unknown students (v0.26.1, 2026-12-19)
+
+A group's `outreach` flag only means Stella drafts tailored messages for it; staff can write to any group.
+- `StudentListView` shows Start outreach on every group, and on the Year unknown list ("to these students",
+  `crsRoutes.newOutreach(base, { year: "unknown" })`, no group). `StudentDetailView` always offers Message.
+- `OutreachFlow` takes `group: CrsGroupRow | null`. With the flag off, or no group, staff write the message and
+  personal messages are disabled. `StartJobInput.groupId` / `StartOutreachJobInput.groupId` can be null: CRS
+  then targets `student_ids` (always sent).
+- `draftBroadcast(client, groupId | null, { stella: false })` returns the blank start without calling CRS.
+  Hubs pass `stella: group.outreach === true`.
+
 ## CRS: outreach live, major and graduation year, imported counts (v0.26.0, 2026-12-19)
 
 - **Outreach on the real API.** With `CRS_OUTREACH_URL` set, compose and review call CRS. Drafting with Stella

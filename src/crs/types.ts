@@ -321,7 +321,7 @@ export interface CrsOutreachDraft {
 export interface CrsOutreachJobDraft {
   job_id: string;
   mode: "broadcast" | "personalized";
-  engagement_group_id: string;
+  engagement_group_id: string | null;
   group_name: string;
   status: string;
   program_year: number | null;

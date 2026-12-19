@@ -468,10 +468,30 @@ describe("OutreachFlow", () => {
     expect(screen.getByTestId("count-Delivery failed").textContent).toBe("1");
   });
 
-  it("explains a group with outreach off", async () => {
-    render(<OutreachFlow {...flowProps(vi.fn())} group={GROUPS[1]} />);
-    expect(screen.getByText("Outreach is off for Not Started")).toBeTruthy();
+  it("writes to a group with outreach off: staff write it, no personal messages", async () => {
+    const user = userEvent.setup();
+    const startJob = vi.fn(async (i: StartJobInput) => jobDraft(i));
+    render(<OutreachFlow {...flowProps(startJob)} group={GROUPS[1]} />);
+    expect(screen.getByTestId("write-own").textContent).toMatch(/Stella doesn't draft for Not Started/);
+    expect((screen.getByRole("radio", { name: /A personal message for each student/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /New draft/ })).toBeNull();
     await expectClean();
+    await user.click(screen.getByRole("button", { name: "Create 4 messages" }));
+    expect(startJob).toHaveBeenCalledWith(expect.objectContaining({ groupId: "EG03", mode: "broadcast" }));
+  });
+
+  it("writes to Year-unknown students with no group", async () => {
+    const user = userEvent.setup();
+    const startJob = vi.fn(async (i: StartJobInput) => jobDraft(i));
+    render(<OutreachFlow {...flowProps(startJob)} group={null} status={null} programYear="unknown" />);
+    expect(screen.getByTestId("write-own").textContent).toMatch(/no group yet/);
+    expect(screen.getByRole("link", { name: /Back to the students/ }).getAttribute("href")).toBe("/advisor/crs/students?year=unknown");
+    expect(screen.getByText("Year unknown", { selector: "b" })).toBeTruthy();
+    await expectClean();
+    await user.click(screen.getByRole("button", { name: "Create 4 messages" }));
+    expect(startJob).toHaveBeenCalledWith(
+      expect.objectContaining({ groupId: null, groupName: "Year unknown", programYear: null, status: "" }),
+    );
   });
 });
 

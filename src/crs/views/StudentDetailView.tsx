@@ -158,7 +158,8 @@ export function StudentDetailView({
       ? `${apps} ${apps === 1 ? "application" : "applications"} this school year${advanced > 0 ? `, ${advanced} advanced` : ""}`
       : null;
 
-  const showMessage = Boolean(canStartOutreach && student.outreach && student.engagement_group_id);
+  // Any student can be written to; the group's `outreach` flag only decides whether Stella drafts.
+  const showMessage = Boolean(canStartOutreach);
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
@@ -189,7 +190,7 @@ export function StudentDetailView({
               </p>
             </div>
           </div>
-          {showMessage && student.engagement_group_id ? (
+          {showMessage ? (
             <Link
               href={crsRoutes.newOutreach(base, {
                 group: student.engagement_group_id,

@@ -18,6 +18,10 @@
  * Drafting with Stella can be off in a lane while the rest of the outreach API works. draftBroadcast then
  * returns CRS's message as `stellaOff`: the screen shows it, staff write the one message for the group, and
  * personal messages (which need Stella) can't be picked.
+ *
+ * Staff can write to ANY group. A group's `outreach` flag only says Stella drafts for it; with the flag off,
+ * and for Year-unknown students (`group: null`, no group), staff write the message and personal messages
+ * can't be picked.
  */
 import { useId, useMemo, useState } from "react";
 import Link from "next/link";
@@ -56,7 +60,8 @@ export interface OutreachFlowStudent {
 /** What the `startJob` server action receives: startOutreachJob's input (crs-server/pending.ts). */
 export interface StartJobInput {
   mode: "broadcast" | "personalized";
-  groupId: string;
+  /** Null for Year-unknown students (no group). */
+  groupId: string | null;
   groupName: string;
   /** "" for year-unknown students (no status). */
   status: string;
@@ -90,7 +95,8 @@ export interface OutreachFlowApi {
 
 export interface OutreachFlowProps {
   base: string;
-  group: CrsGroupRow;
+  /** Null for Year-unknown students, who have no group. */
+  group: CrsGroupRow | null;
   status: string | null;
   programYear: number | "unknown" | null;
   students: OutreachFlowStudent[];
@@ -178,12 +184,14 @@ export function OutreachFlow({
   api,
 }: OutreachFlowProps) {
   const year = programYear === "unknown" ? null : programYear;
-  const yearText = jobYear(year);
-  const backHref = crsRoutes.students(base, {
-    group: group.engagement_group_id,
-    status: status ?? undefined,
-    year: programYear ?? undefined,
-  });
+  const yearText = programYear === "unknown" ? "Year unknown" : jobYear(year);
+  const groupName = group?.name ?? "Year unknown";
+  const backHref = group
+    ? crsRoutes.students(base, { group: group.engagement_group_id, status: status ?? undefined, year: programYear ?? undefined })
+    : crsRoutes.students(base, { year: "unknown" });
+  const backLabel = group ? "← Back to the group" : "← Back to the students";
+  /** Stella drafts only for a group with its outreach flag on. */
+  const groupDrafts = group?.outreach === true;
 
   const [phase, setPhase] = useState<"compose" | "review">("compose");
   const [mode, setMode] = useState<"broadcast" | "personalized">("broadcast");
@@ -204,6 +212,8 @@ export function OutreachFlow({
   const [actionError, setActionError] = useState<string | null>(null);
   const [remotePreview, setRemotePreview] = useState<{ subject: string; body: string } | null>(null);
   const [stellaOff, setStellaOff] = useState<string | null>(initialDraft.data.stellaOff ?? null);
+  /** Staff write the message themselves: drafting is off in this lane, or Stella doesn't draft for this group. */
+  const writeOwn = Boolean(stellaOff) || !groupDrafts;
   const modeName = useId();
   /** Review actions go through the outreach API only for a real job. */
   const live = Boolean(api) && !jobSample;
@@ -235,22 +245,22 @@ export function OutreachFlow({
     </div>
   );
 
-  if (students.length === 0 || group.outreach === false) {
+  if (students.length === 0) {
     return (
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
         <Link href={backHref} className="text-sm text-indigo underline-offset-2 hover:underline">
-          ← Back to the group
+          {backLabel}
         </Link>
         <h1 className="font-display text-2xl font-bold text-fg">New outreach</h1>
         <Card>
           <EmptyState
             icon={MailX}
             headingLevel={2}
-            title={group.outreach === false ? `Outreach is off for ${group.name}` : "No students to write to"}
+            title="No students to write to"
             description={
-              group.outreach === false
-                ? "This group has outreach switched off (Not Started students haven't signed in yet). Pick another group."
-                : `No students are in ${group.name} for ${status ?? "this status"} · ${yearText} right now.`
+              group
+                ? `No students are in ${group.name} for ${status ?? "this status"} · ${yearText} right now.`
+                : "No students are in Year unknown right now."
             }
           />
         </Card>
@@ -285,8 +295,8 @@ export function OutreachFlow({
     try {
       const res = await startJob({
         mode,
-        groupId: group.engagement_group_id,
-        groupName: group.name,
+        groupId: group?.engagement_group_id ?? null,
+        groupName,
         status: status ?? "",
         programYear: year,
         startedBy: senderName,
@@ -411,14 +421,14 @@ export function OutreachFlow({
     if (live && api && job) {
       void act(async () => {
         const csv = await api.exportCsv(job.job_id);
-        const name = csvFileName(group.name);
+        const name = csvFileName(groupName);
         download(csv, name);
         markExported(approved);
         setNotice(`Exported ${n} ${n === 1 ? "message" : "messages"} to ${name}. Send them from your own email service.`);
       }, "The export didn't work. Try again.");
       return;
     }
-    const name = sampleCsvFileName(group.name);
+    const name = sampleCsvFileName(groupName);
     download(sampleCsv(approved), name);
     markExported(approved);
     setNotice(`Exported ${n} sample ${n === 1 ? "message" : "messages"} to ${name}. Nothing was saved or sent.`);
@@ -472,7 +482,8 @@ export function OutreachFlow({
           <div className="min-w-0">
             <h1 className="font-display text-2xl font-bold text-fg">Review and export</h1>
             <p className="mt-0.5 text-sm text-muted">
-              {job.mode === "broadcast" ? "One message for the group" : "Personal messages"} · {group.name} · {yearText} ·
+              {job.mode === "broadcast" ? "One message for the group" : "Personal messages"} · {groupName}
+              {group ? ` · ${yearText}` : ""} ·
               started by {job.started_by}, {formatDateTime(job.started_at)}
             </p>
           </div>
@@ -638,12 +649,13 @@ export function OutreachFlow({
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
       {banner}
       <Link href={backHref} className="self-start text-sm text-indigo underline-offset-2 hover:underline">
-        ← Back to the group
+        {backLabel}
       </Link>
       <div>
         <h1 className="font-display text-2xl font-bold text-fg">New outreach</h1>
         <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm text-muted">
-          To: <b className="text-fg">{group.name}</b> · {yearText} ·{" "}
+          To: <b className="text-fg">{groupName}</b>
+          {group ? ` · ${yearText}` : ""} ·{" "}
           <b className="text-fg">
             {students.length} {students.length === 1 ? "student" : "students"}
           </b>
@@ -664,6 +676,12 @@ export function OutreachFlow({
         >
           {stellaOff}
         </div>
+      ) : !groupDrafts ? (
+        <div role="note" data-testid="write-own" className="rounded-xl border border-border bg-panel-2 px-4 py-3 text-sm text-fg">
+          {group
+            ? `Stella doesn't draft for ${group.name}. Write the message yourself; it goes to every student in the list.`
+            : "These students have no group yet, so Stella doesn't draft for them. Write the message yourself."}
+        </div>
       ) : null}
 
       <fieldset className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -673,7 +691,7 @@ export function OutreachFlow({
             {
               value: "broadcast",
               title: "One message for the group",
-              text: stellaOff
+              text: writeOwn
                 ? "You write one message for the group. Each student's name and details are filled in when you export."
                 : "Stella drafts one message from what the group has in common. You edit it; each student's name and details are filled in when you export.",
               off: false,
@@ -683,8 +701,10 @@ export function OutreachFlow({
               title: "A personal message for each student",
               text: stellaOff
                 ? "Needs drafting with Stella, which isn't switched on yet."
-                : "Stella drafts one message per student from their own platform activity. You review and edit each one.",
-              off: Boolean(stellaOff),
+                : !groupDrafts
+                  ? "Needs drafting with Stella, which doesn't draft for this group."
+                  : "Stella drafts one message per student from their own platform activity. You review and edit each one.",
+              off: writeOwn,
             },
           ] as const
         ).map((o) => (
@@ -723,9 +743,9 @@ export function OutreachFlow({
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-fg">
-                  {stellaOff ? "Your message" : "Draft"} {draftSample ? <SampleDataNote /> : null}
+                  {writeOwn ? "Your message" : "Draft"} {draftSample ? <SampleDataNote /> : null}
                 </h2>
-                {stellaOff ? null : (
+                {writeOwn ? null : (
                   <Button size="sm" variant="ghost" onClick={onRedraft} disabled={busy !== null}>
                     {busy === "redraft" ? "Drafting…" : "↻ New draft"}
                   </Button>
@@ -807,7 +827,8 @@ export function OutreachFlow({
         <div className="flex flex-col gap-4">
           <Card>
             <h2 className="mb-1 flex items-center gap-2 font-display text-sm font-semibold text-fg">
-              {stellaOff ? "About the group" : "What Stella used"} {context.sample ? <SampleDataNote /> : null}
+              {writeOwn ? (group ? "About the group" : "About these students") : "What Stella used"}{" "}
+              {context.sample ? <SampleDataNote /> : null}
             </h2>
             <p className="mb-3 text-xs text-muted">The group as a whole. No names or individual details.</p>
             <dl className="space-y-1.5 text-sm">
