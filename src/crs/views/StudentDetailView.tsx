@@ -38,6 +38,8 @@ import {
 import { SampleDataNote, StatusBadge, crsRoutes } from "../ui";
 
 export interface StudentDetailViewProps {
+  /** "tab" when the page already has an h1 (the Admin Hub school tabs): the title becomes an h2. */
+  variant?: "page" | "tab";
   base: string;
   student: CrsResultRow;
   history: CrsHistoryRow[];
@@ -114,8 +116,8 @@ export function StudentDetailView({
   canStartOutreach,
   backHref,
   backLabel,
-  today,
-}: StudentDetailViewProps) {
+  today, variant = "page" }: StudentDetailViewProps) {
+  const TitleTag = variant === "tab" ? "h2" : "h1";
   const name = studentName(student);
   const firstName = student.first_name?.trim() || null;
   const order = statusOrder(statuses);
@@ -162,7 +164,7 @@ export function StudentDetailView({
               {initials(student)}
             </div>
             <div className="min-w-0">
-              <h1 className="font-display text-2xl font-bold text-fg">{name}</h1>
+              <TitleTag className="font-display text-2xl font-bold text-fg">{name}</TitleTag>
               <div className="mt-1.5 flex flex-wrap gap-2">
                 <Badge>{yearLabel(student.program_year, student.year_unknown)}</Badge>
                 {student.outcome_status ? <Badge tone="indigo">{student.outcome_status}</Badge> : null}

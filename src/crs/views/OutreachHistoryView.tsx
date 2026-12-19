@@ -29,6 +29,8 @@ export interface OutreachHistoryFilters {
 }
 
 export interface OutreachHistoryViewProps {
+  /** "tab" when the page already has an h1 (the Admin Hub school tabs): the title becomes an h2. */
+  variant?: "page" | "tab";
   base: string;
   jobs: CrsOutreachJobRow[];
   groups: CrsGroupRow[];
@@ -59,7 +61,8 @@ export function outreachTotals(jobs: CrsOutreachJobRow[]): OutreachHistoryTotals
   return { studentsReached, messagesExported, exports: jobs.length, groupsReached: groups.size };
 }
 
-export function OutreachHistoryView({ base, jobs, groups, filters, schoolName }: OutreachHistoryViewProps) {
+export function OutreachHistoryView({ base, jobs, groups, filters, schoolName, variant = "page" }: OutreachHistoryViewProps) {
+  const TitleTag = variant === "tab" ? "h2" : "h1";
   const names = groupNames(groups);
   const totals = outreachTotals(jobs);
   const filtered = Boolean(filters.from || filters.to || filters.group || filters.kind || filters.by);
@@ -73,7 +76,7 @@ export function OutreachHistoryView({ base, jobs, groups, filters, schoolName }:
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-fg">Outreach history</h1>
+        <TitleTag className="font-display text-2xl font-bold text-fg">Outreach history</TitleTag>
         <p className="mt-0.5 text-sm text-muted">
           Every message {schoolName ?? "your school"} exported. Drafts that were never exported aren&apos;t listed.
         </p>

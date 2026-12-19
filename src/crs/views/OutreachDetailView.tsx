@@ -16,6 +16,8 @@ import { groupName, groupNames, jobYear } from "./outreachShared";
 export type { OutreachStudentContact };
 
 export interface OutreachDetailViewProps {
+  /** "tab" when the page already has an h1 (the Admin Hub school tabs): the title becomes an h2. */
+  variant?: "page" | "tab";
   base: string;
   job: CrsOutreachJobRow;
   messages: CrsOutreachMessageRow[];
@@ -35,7 +37,8 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-export function OutreachDetailView({ base, job, messages, students, groups, effect }: OutreachDetailViewProps) {
+export function OutreachDetailView({ base, job, messages, students, groups, effect, variant = "page" }: OutreachDetailViewProps) {
+  const TitleTag = variant === "tab" ? "h2" : "h1";
   const group = groupName(groupNames(groups), job.engagement_group_id);
   const title = job.mode === "broadcast" ? `One message to ${group}` : `Personal messages to ${group}`;
   const statusYear = [job.status, jobYear(job.program_year)].filter(Boolean).join(" · ");
@@ -47,7 +50,7 @@ export function OutreachDetailView({ base, job, messages, students, groups, effe
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl font-bold text-fg">{title}</h1>
+          <TitleTag className="font-display text-2xl font-bold text-fg">{title}</TitleTag>
           <p className="mt-0.5 text-sm text-muted">
             Exported {formatDate(job.last_at)} · {job.students} {job.students === 1 ? "student" : "students"} ·{" "}
             {statusYear}

@@ -31,6 +31,8 @@ export const OUTCOME_STATUS_OPTIONS = [
 ] as const;
 
 export interface StudentListViewProps {
+  /** "tab" when the page already has an h1 (the Admin Hub school tabs): the title becomes an h2. */
+  variant?: "page" | "tab";
   /** The hub's CRS base path ("/advisor/crs", "/admin/crs/schools/<id>"). */
   base: string;
   params: StudentListParams;
@@ -67,8 +69,8 @@ export function StudentListView({
   mix,
   groups,
   canStartOutreach,
-  schoolName,
-}: StudentListViewProps) {
+  schoolName, variant = "page" }: StudentListViewProps) {
+  const TitleTag = variant === "tab" ? "h2" : "h1";
   const page = params.page && params.page > 1 ? params.page : 1;
   const yearUnknown = params.year === "unknown";
   const slice = params.status ? mix.slices.find((s) => s.status === params.status) : undefined;
@@ -97,7 +99,7 @@ export function StudentListView({
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
       <div>
         {schoolName ? <p className="text-sm text-muted">{schoolName}</p> : null}
-        <h1 className="font-display text-2xl font-bold text-fg">{heading}</h1>
+        <TitleTag className="font-display text-2xl font-bold text-fg">{heading}</TitleTag>
         <p className="mt-0.5 text-sm text-muted">
           {total.toLocaleString()} {total === 1 ? "student" : "students"}
         </p>

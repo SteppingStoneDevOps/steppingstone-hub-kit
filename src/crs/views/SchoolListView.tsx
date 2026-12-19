@@ -3,6 +3,7 @@
  * presentational; the page computes every value from CRS reads. "Export CSV" is left out (not in the CRS
  * contract).
  */
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Card } from "../../Card";
 import { cn } from "../../cn";
@@ -31,11 +32,13 @@ export interface SchoolListViewProps {
   since: string;
   /** On Track change across all schools since `since`, in points. */
   allOnTrackDeltaPts: number | null;
+  /** Header actions (e.g. the Admin Hub's "Readiness settings" link), right of the title. */
+  actions?: ReactNode;
 }
 
 const n = (v: number) => v.toLocaleString("en-US");
 
-export function SchoolListView({ rows, since, allOnTrackDeltaPts }: SchoolListViewProps) {
+export function SchoolListView({ rows, since, allOnTrackDeltaPts, actions }: SchoolListViewProps) {
   const sinceShort = formatDate(since, { short: true });
   const scored = rows.reduce((t, r) => t + r.scored, 0);
   const statuses = rows[0]?.mix.slices.map((s) => s.status) ?? ["On Track", "At Risk", "High Priority"];
@@ -50,11 +53,14 @@ export function SchoolListView({ rows, since, allOnTrackDeltaPts }: SchoolListVi
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-fg">Universities</h1>
-        <p className="mt-0.5 text-sm text-muted">
-          Career readiness at every school. Open a school for its full CRS view, outreach and insights.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-fg">Universities</h1>
+          <p className="mt-0.5 text-sm text-muted">
+            Career readiness at every school. Open a school for its full CRS view, outreach and insights.
+          </p>
+        </div>
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
