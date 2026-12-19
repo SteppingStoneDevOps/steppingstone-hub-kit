@@ -3,11 +3,14 @@
 /*
  * New outreach: compose (OutreachCompose.dc.html), then review and export (OutreachReview.dc.html).
  *
- * SAMPLE. The outreach API is off on QA, so drafting, approving and exporting run on sample drafts
- * (crs-server/pending.ts startOutreachJob / draftBroadcast) for REAL students. Nothing is saved and
- * nothing is sent: the CSV is built in the browser, every subject is prefixed "[SAMPLE - do not send] "
- * and the file name starts "SAMPLE-". Outreach is export-only even when live: staff send the CSV from
- * their own email service.
+ * Two ways to run, decided by the job `startJob` returns:
+ * - REAL (`sample: false`) with `api` given: edits, approvals, retries, the broadcast preview and the export
+ *   go through the CRS outreach API (`api`, server actions wrapping crs-server/pending.ts editOutreachDraft,
+ *   approveAllOutreachDrafts, retryOutreachDraft, exportOutreachCsv, previewBroadcast). The CSV is CRS's own.
+ * - SAMPLE (the outreach API is off, as on QA, or no `api`): drafts are sample text for REAL students and
+ *   every action is local. Nothing is saved and nothing is sent: the CSV is built in the browser, every
+ *   subject is prefixed "[SAMPLE - do not send] " and the file name starts "SAMPLE-".
+ * Outreach is export-only even when live: staff send the CSV from their own email service.
  *
  * `startJob` and `redraft` are server actions the hub page passes in (the hub wraps startOutreachJob and
  * draftBroadcast with its CRS client).
@@ -60,6 +63,25 @@ export interface StartJobInput {
   body?: string;
 }
 
+/**
+ * Server actions for a real outreach job (the CRS outreach API). The hub wraps the crs-server/pending.ts
+ * functions with its CRS client. Used only when the job `startJob` returned is real (`sample: false`).
+ */
+export interface OutreachFlowApi {
+  /** PATCH /outreach/drafts/{id}: edit subject/body, or approve. */
+  edit(draftId: string, change: { subject?: string; body?: string; approve?: boolean }): Promise<{ draft_id: string; status: string }>;
+  /** POST /outreach/jobs/{id}/approve-all. */
+  approveAll(jobId: string): Promise<{ approved: number }>;
+  /** POST /outreach/drafts/{id}/retry. The hub reads the draft back so the new text shows without a reload. */
+  retry(
+    draftId: string,
+  ): Promise<{ draft_id: string; status: string; subject?: string | null; body?: string | null; error?: string | null }>;
+  /** GET /outreach/jobs/{id}/export: the approved messages as CSV text. */
+  exportCsv(jobId: string): Promise<string>;
+  /** POST /outreach/broadcast-preview: the broadcast filled in for one student. */
+  preview?(studentId: string, subject: string, body: string): Promise<{ subject: string; body: string }>;
+}
+
 export interface OutreachFlowProps {
   base: string;
   group: CrsGroupRow;
@@ -71,6 +93,8 @@ export interface OutreachFlowProps {
   initialDraft: Sample<{ subject: string; body: string }>;
   startJob: (input: StartJobInput) => Promise<Sample<CrsOutreachJobDraft>>;
   redraft: () => Promise<Sample<{ subject: string; body: string }>>;
+  /** The outreach API's actions. Without it, every review action stays local (sample behaviour). */
+  api?: OutreachFlowApi;
 }
 
 const STATE_BADGE: Record<CrsDraftState, { label: string; tone: "muted" | "yellow" | "green" | "red" | "indigo" }> = {
@@ -79,7 +103,14 @@ const STATE_BADGE: Record<CrsDraftState, { label: string; tone: "muted" | "yello
   approved: { label: "Approved", tone: "green" },
   failed: { label: "Failed", tone: "red" },
   exported: { label: "Exported", tone: "indigo" },
+  sent: { label: "Sent", tone: "green" },
+  delivery_failed: { label: "Delivery failed", tone: "red" },
 };
+
+const DRAFT_STATES = new Set<string>(Object.keys(STATE_BADGE));
+const asState = (status: string, fallback: CrsDraftState): CrsDraftState =>
+  DRAFT_STATES.has(status) ? (status as CrsDraftState) : fallback;
+const LOCKED = new Set<CrsDraftState>(["exported", "sent", "delivery_failed"]);
 
 const PERSONAL_SAMPLE_BODY = `Hi {{first_name}},
 
@@ -103,7 +134,23 @@ export function sampleCsv(drafts: CrsOutreachDraft[]): string {
 }
 
 export function sampleCsvFileName(groupName: string, today: Date = new Date()): string {
-  return `SAMPLE-outreach-${slug(groupName)}-${isoDate(today)}.csv`;
+  return `SAMPLE-${csvFileName(groupName, today)}`;
+}
+
+/** The real export's file name. */
+export function csvFileName(groupName: string, today: Date = new Date()): string {
+  return `outreach-${slug(groupName)}-${isoDate(today)}.csv`;
+}
+
+function download(csv: string, name: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export function OutreachFlow({
@@ -117,6 +164,7 @@ export function OutreachFlow({
   initialDraft,
   startJob,
   redraft,
+  api,
 }: OutreachFlowProps) {
   const year = programYear === "unknown" ? null : programYear;
   const yearText = jobYear(year);
@@ -139,15 +187,31 @@ export function OutreachFlow({
   const [editSubject, setEditSubject] = useState("");
   const [editBody, setEditBody] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [draftSample, setDraftSample] = useState(initialDraft.sample);
+  const [jobSample, setJobSample] = useState(true);
+  const [acting, setActing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [remotePreview, setRemotePreview] = useState<{ subject: string; body: string } | null>(null);
   const modeName = useId();
+  /** Review actions go through the outreach API only for a real job. */
+  const live = Boolean(api) && !jobSample;
 
   const counts = useMemo(() => {
-    const c = { draft: 0, edited: 0, approved: 0, failed: 0, exported: 0 };
+    const c: Record<CrsDraftState, number> = {
+      draft: 0,
+      edited: 0,
+      approved: 0,
+      failed: 0,
+      exported: 0,
+      sent: 0,
+      delivery_failed: 0,
+    };
     for (const d of drafts) c[d.state] += 1;
     return c;
   }, [drafts]);
 
-  const banner = (
+  const showBanner = phase === "review" && job ? jobSample : draftSample || context.sample;
+  const banner = !showBanner ? null : (
     <div
       role="note"
       className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-yellow/60 bg-yellow/10 px-4 py-3 text-sm text-fg"
@@ -192,6 +256,8 @@ export function OutreachFlow({
       const d = await redraft();
       setSubject(d.data.subject);
       setBody(d.data.body);
+      setDraftSample(d.sample);
+      setRemotePreview(null);
     } catch {
       setError("A new draft couldn't be made. Try again.");
     } finally {
@@ -214,8 +280,10 @@ export function OutreachFlow({
         ...(mode === "broadcast" ? { subject, body } : {}),
       });
       setJob(res.data);
+      setJobSample(res.sample);
       setDrafts(res.data.drafts);
       setNotice(null);
+      setActionError(null);
       setPhase("review");
     } catch {
       setError("The messages couldn't be created. Try again.");
@@ -228,7 +296,35 @@ export function OutreachFlow({
     setDrafts((ds) => ds.map((d) => (d.draft_id === id ? { ...d, ...patch } : d)));
   }
 
+  /** Run one outreach API call; on failure show `message`. */
+  async function act(run: () => Promise<void>, message: string) {
+    setActing(true);
+    setActionError(null);
+    try {
+      await run();
+    } catch {
+      setActionError(message);
+    } finally {
+      setActing(false);
+    }
+  }
+
   function retry(d: CrsOutreachDraft) {
+    if (live && api) {
+      void act(async () => {
+        const r = await api.retry(d.draft_id);
+        const state = asState(r.status, "draft");
+        if (state === "failed") {
+          update(d.draft_id, { state, error: r.error ?? d.error ?? "The draft couldn't be made again." });
+        } else if (r.subject != null || r.body != null) {
+          update(d.draft_id, { state, error: undefined, subject: r.subject ?? "", body: r.body ?? "" });
+        } else {
+          update(d.draft_id, { state, error: undefined });
+          setNotice(`Drafting again for ${studentName(d)}. The new message appears when it's ready.`);
+        }
+      }, `Trying again for ${studentName(d)} didn't work. Try again.`);
+      return;
+    }
     const s = students.find((x) => x.student_id === d.student_id) ?? {
       ...d,
       school_name: null,
@@ -251,30 +347,84 @@ export function OutreachFlow({
 
   function saveEdit() {
     if (!editing) return;
-    update(editing.draft_id, { subject: editSubject, body: editBody, state: "edited" });
+    const d = editing;
+    if (live && api) {
+      void act(async () => {
+        const r = await api.edit(d.draft_id, { subject: editSubject, body: editBody });
+        update(d.draft_id, { subject: editSubject, body: editBody, state: asState(r.status, "edited") });
+        setEditing(null);
+      }, "The edit couldn't be saved. Try again.");
+      return;
+    }
+    update(d.draft_id, { subject: editSubject, body: editBody, state: "edited" });
     setEditing(null);
   }
 
-  function approveAll() {
+  function approveOne(d: CrsOutreachDraft) {
+    if (live && api) {
+      void act(async () => {
+        const r = await api.edit(d.draft_id, { approve: true });
+        update(d.draft_id, { state: asState(r.status, "approved") });
+      }, `The message to ${studentName(d)} couldn't be approved. Try again.`);
+      return;
+    }
+    update(d.draft_id, { state: "approved" });
+  }
+
+  const approveOpen = () =>
     setDrafts((ds) => ds.map((d) => (d.state === "draft" || d.state === "edited" ? { ...d, state: "approved" } : d)));
+
+  function approveAll() {
+    if (live && api && job) {
+      void act(async () => {
+        await api.approveAll(job.job_id);
+        approveOpen();
+      }, "The drafts couldn't be approved. Try again.");
+      return;
+    }
+    approveOpen();
+  }
+
+  function markExported(approved: CrsOutreachDraft[]) {
+    const ids = new Set(approved.map((d) => d.draft_id));
+    setDrafts((ds) => ds.map((d) => (ids.has(d.draft_id) ? { ...d, state: "exported" } : d)));
   }
 
   function exportApproved() {
     const approved = drafts.filter((d) => d.state === "approved");
     if (approved.length === 0) return;
-    const csv = sampleCsv(approved);
+    const n = approved.length;
+    if (live && api && job) {
+      void act(async () => {
+        const csv = await api.exportCsv(job.job_id);
+        const name = csvFileName(group.name);
+        download(csv, name);
+        markExported(approved);
+        setNotice(`Exported ${n} ${n === 1 ? "message" : "messages"} to ${name}. Send them from your own email service.`);
+      }, "The export didn't work. Try again.");
+      return;
+    }
     const name = sampleCsvFileName(group.name);
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    const ids = new Set(approved.map((d) => d.draft_id));
-    setDrafts((ds) => ds.map((d) => (ids.has(d.draft_id) ? { ...d, state: "exported" } : d)));
-    setNotice(`Exported ${approved.length} sample ${approved.length === 1 ? "message" : "messages"} to ${name}. Nothing was saved or sent.`);
+    download(sampleCsv(approved), name);
+    markExported(approved);
+    setNotice(`Exported ${n} sample ${n === 1 ? "message" : "messages"} to ${name}. Nothing was saved or sent.`);
+  }
+
+  async function togglePreview() {
+    if (showPreview) {
+      setShowPreview(false);
+      return;
+    }
+    setShowPreview(true);
+    if (api?.preview && !draftSample) {
+      try {
+        setRemotePreview(await api.preview(first.student_id, subject, body));
+      } catch {
+        setRemotePreview(null);
+      }
+    } else {
+      setRemotePreview(null);
+    }
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -291,6 +441,8 @@ export function OutreachFlow({
       { label: "Couldn't draft", value: String(counts.failed) },
     ];
     if (counts.exported > 0) stats.push({ label: "Exported", value: String(counts.exported) });
+    if (counts.sent > 0) stats.push({ label: "Sent", value: String(counts.sent) });
+    if (counts.delivery_failed > 0) stats.push({ label: "Delivery failed", value: String(counts.delivery_failed) });
 
     return (
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
@@ -311,10 +463,10 @@ export function OutreachFlow({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" onClick={approveAll} disabled={counts.draft + counts.edited === 0}>
+            <Button variant="ghost" onClick={approveAll} disabled={acting || counts.draft + counts.edited === 0}>
               Approve all drafts
             </Button>
-            <Button onClick={exportApproved} disabled={counts.approved === 0}>
+            <Button onClick={exportApproved} disabled={acting || counts.approved === 0}>
               Export {counts.approved} approved (CSV)
             </Button>
           </div>
@@ -323,6 +475,11 @@ export function OutreachFlow({
         <div role="status" aria-live="polite" className="text-sm text-fg empty:hidden">
           {notice}
         </div>
+        {actionError ? (
+          <p role="alert" className="text-sm text-red">
+            {actionError}
+          </p>
+        ) : null}
 
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {stats.map((s) => (
@@ -368,6 +525,9 @@ export function OutreachFlow({
                         <>
                           <div className="font-semibold text-fg">{d.subject}</div>
                           <div className="mt-0.5 text-xs text-muted">{opening(d.body)}</div>
+                          {d.state === "delivery_failed" && d.error ? (
+                            <div className="mt-0.5 text-xs text-red">{d.error}</div>
+                          ) : null}
                         </>
                       )}
                     </td>
@@ -377,11 +537,17 @@ export function OutreachFlow({
                     <td className="border-t border-border-soft px-3.5 py-2.5 align-top">
                       <div className="flex flex-wrap gap-2">
                         {d.state === "failed" ? (
-                          <Button size="sm" variant="ghost" onClick={() => retry(d)} aria-label={`Try again for ${name}`}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => retry(d)}
+                            disabled={acting}
+                            aria-label={`Try again for ${name}`}
+                          >
                             Try again
                           </Button>
-                        ) : d.state === "exported" ? (
-                          <span className="text-xs text-muted">Exported, can&apos;t be edited</span>
+                        ) : LOCKED.has(d.state) ? (
+                          <span className="text-xs text-muted">{badge.label}, can&apos;t be edited</span>
                         ) : (
                           <>
                             <Button size="sm" variant="ghost" onClick={() => openEdit(d)} aria-label={`Edit message to ${name}`}>
@@ -391,7 +557,8 @@ export function OutreachFlow({
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() => update(d.draft_id, { state: "approved" })}
+                                onClick={() => approveOne(d)}
+                                disabled={acting}
                                 aria-label={`Approve message to ${name}`}
                               >
                                 Approve
@@ -422,7 +589,9 @@ export function OutreachFlow({
               <Button variant="subtle" onClick={() => setEditing(null)}>
                 Cancel
               </Button>
-              <Button onClick={saveEdit}>Save</Button>
+              <Button onClick={saveEdit} disabled={acting}>
+                {acting ? "Saving…" : "Save"}
+              </Button>
             </>
           }
         >
@@ -521,17 +690,30 @@ export function OutreachFlow({
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-fg">
-                  Draft <SampleDataNote />
+                  Draft {draftSample ? <SampleDataNote /> : null}
                 </h2>
                 <Button size="sm" variant="ghost" onClick={onRedraft} disabled={busy !== null}>
                   {busy === "redraft" ? "Drafting…" : "↻ New draft"}
                 </Button>
               </div>
               <Field label="Subject">
-                <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
+                <Input
+                  value={subject}
+                  onChange={(e) => {
+                    setSubject(e.target.value);
+                    setRemotePreview(null);
+                  }}
+                />
               </Field>
               <Field label="Message">
-                <Textarea rows={14} value={body} onChange={(e) => setBody(e.target.value)} />
+                <Textarea
+                  rows={14}
+                  value={body}
+                  onChange={(e) => {
+                    setBody(e.target.value);
+                    setRemotePreview(null);
+                  }}
+                />
               </Field>
               <p className="text-xs text-muted">
                 Filled in for each student:{" "}
@@ -547,10 +729,10 @@ export function OutreachFlow({
                     Preview for {studentName(first)}
                   </h3>
                   <p className="mt-2 text-sm font-semibold text-fg" data-testid="preview-subject">
-                    {fill(subject, first)}
+                    {remotePreview ? remotePreview.subject : fill(subject, first)}
                   </p>
                   <p className="mt-2 whitespace-pre-wrap text-sm text-fg" data-testid="preview-body">
-                    {fill(body, first)}
+                    {remotePreview ? remotePreview.body : fill(body, first)}
                   </p>
                 </section>
               ) : null}
@@ -566,7 +748,7 @@ export function OutreachFlow({
           )}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {mode === "broadcast" ? (
-              <Button variant="ghost" onClick={() => setShowPreview((v) => !v)} aria-expanded={showPreview}>
+              <Button variant="ghost" onClick={togglePreview} aria-expanded={showPreview}>
                 {showPreview ? "Hide preview" : "Preview for one student"}
               </Button>
             ) : null}
@@ -582,7 +764,7 @@ export function OutreachFlow({
         <div className="flex flex-col gap-4">
           <Card>
             <h2 className="mb-1 flex items-center gap-2 font-display text-sm font-semibold text-fg">
-              What Stella used <SampleDataNote />
+              What Stella used {context.sample ? <SampleDataNote /> : null}
             </h2>
             <p className="mb-3 text-xs text-muted">The group as a whole. No names or individual details.</p>
             <dl className="space-y-1.5 text-sm">

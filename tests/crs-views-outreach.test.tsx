@@ -16,7 +16,7 @@ import type {
 } from "../src/crs/types";
 import { OutreachHistoryView, outreachTotals } from "../src/crs/views/OutreachHistoryView";
 import { OutreachDetailView } from "../src/crs/views/OutreachDetailView";
-import { OutreachFlow, type StartJobInput } from "../src/crs/views/OutreachFlow";
+import { OutreachFlow, type OutreachFlowApi, type StartJobInput } from "../src/crs/views/OutreachFlow";
 import { SettingsView } from "../src/crs/views/SettingsView";
 import { REFERENCE_GRID, REFERENCE_THRESHOLDS } from "../src/crs-server/referenceConfig";
 
@@ -61,6 +61,10 @@ function job(p: Partial<CrsOutreachJobRow>): CrsOutreachJobRow {
     delivery_failed: 0,
     exported_by: "Dana Whitfield",
     last_at: "2026-12-10T09:05:00Z",
+    started_at: "2026-12-09T15:20:00Z",
+    first_exported_at: "2026-12-10T09:05:00Z",
+    approved: null,
+    edited: null,
     ...p,
   };
 }
@@ -120,6 +124,8 @@ const MESSAGES: CrsOutreachMessageRow[] = ["a", "b"].map((id, i) => ({
   actor_name: "Dana Whitfield",
   body: i === 0 ? "Hi Avery,\n\nBody A" : "Hi Marcus,\n\nBody B",
   draft_id: `d-${id}`,
+  edited: i === 0,
+  approved_at: i === 0 ? "2026-12-03T08:58:00Z" : null,
 }));
 
 describe("OutreachDetailView", () => {
@@ -150,6 +156,49 @@ describe("OutreachDetailView", () => {
     expect(screen.getByText(/marcus@sample.edu/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open Marcus's page" }).getAttribute("href")).toBe("/advisor/crs/students/st-b");
     expect(screen.getByRole("button", { name: /Marcus Hill/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("shows approvals and edits, and labels the effect only when it is sample", async () => {
+    const user = userEvent.setup();
+    render(
+      <OutreachDetailView
+        base={BASE}
+        job={{ ...JOBS[1], approved: 4, edited: 1 }}
+        messages={MESSAGES}
+        students={{}}
+        groups={GROUPS}
+        effect={{ sample: false, data: { job_id: "j2", reached: 4, moved_up: null } }}
+      />,
+    );
+    expect(screen.getByText("Approved and exported")).toBeTruthy();
+    expect(screen.getByTestId("approved-line").textContent).toBe("4 approved, 1 edited before approval");
+    expect(screen.getByText("Too soon to tell")).toBeTruthy();
+    expect(screen.queryByText("Sample data")).toBeNull();
+    expect(screen.getByText("1 edited before approval")).toBeTruthy();
+    expect(screen.getByText(/Finishing your basics · edited/)).toBeTruthy();
+    expect(screen.getByText("Edited before approval")).toBeTruthy();
+    expect(screen.getByText(/^Approved \d/)).toBeTruthy();
+    expect(screen.getByText(/^Exported \d+ Dec, \d/)).toBeTruthy();
+    await expectClean();
+
+    await user.click(screen.getByRole("button", { name: /One profile step left/ }));
+    expect(screen.queryByText("Edited before approval")).toBeNull();
+    expect(screen.queryByText(/^Approved \d/)).toBeNull();
+  });
+
+  it("leaves out the approval line when CRS has no counts, and labels a sample effect", () => {
+    render(
+      <OutreachDetailView
+        base={BASE}
+        job={JOBS[1]}
+        messages={MESSAGES}
+        students={{}}
+        groups={GROUPS}
+        effect={{ sample: true, data: { job_id: "j2", reached: 4, moved_up: 2 } }}
+      />,
+    );
+    expect(screen.queryByTestId("approved-line")).toBeNull();
+    expect(screen.getByText("Sample data")).toBeTruthy();
   });
 });
 
@@ -190,6 +239,19 @@ function jobDraft(input: StartJobInput, failLast = false): Sample<CrsOutreachJob
       }),
     },
   };
+}
+
+function realJob(input: StartJobInput, failLast = false): Sample<CrsOutreachJobDraft> {
+  const j = jobDraft(input, failLast);
+  return { sample: false, data: { ...j.data, job_id: "job-real" } };
+}
+
+async function blobText(b: Blob): Promise<string> {
+  return new Promise<string>((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.readAsText(b);
+  });
 }
 
 function flowProps(startJob: (i: StartJobInput) => Promise<Sample<CrsOutreachJobDraft>>) {
@@ -301,6 +363,111 @@ describe("OutreachFlow", () => {
     expect(screen.getByTestId("count-Edited, not approved").textContent).toBe("1");
   });
 
+  it("with the API and a real job: edit, approve, approve all, retry and export go through the API", async () => {
+    const user = userEvent.setup();
+    const api = {
+      edit: vi.fn<OutreachFlowApi["edit"]>(async (id, change) => ({ draft_id: id, status: change.approve ? "approved" : "edited" })),
+      approveAll: vi.fn<OutreachFlowApi["approveAll"]>(async () => ({ approved: 3 })),
+      retry: vi.fn<OutreachFlowApi["retry"]>(async (id) => ({ draft_id: id, status: "failed" })),
+      exportCsv: vi.fn<OutreachFlowApi["exportCsv"]>(async () => "email,first_name,last_name,subject,message\r\navery@sample.edu,Avery,Test,Real subject,Hi\r\n"),
+      preview: vi.fn<NonNullable<OutreachFlowApi["preview"]>>(async () => ({ subject: "Server subject", body: "Server body" })),
+    };
+    const startJob = vi.fn(async (i: StartJobInput) => realJob(i, true));
+    const props = {
+      ...flowProps(startJob),
+      context: { sample: false, data: flowProps(startJob).context.data },
+      initialDraft: { sample: false, data: flowProps(startJob).initialDraft.data },
+      api,
+    };
+    render(<OutreachFlow {...props} />);
+    expect(screen.queryByText(/Sample: outreach drafting is off on QA/)).toBeNull();
+    expect(screen.queryByText("Sample data")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Preview for one student" }));
+    expect(api.preview).toHaveBeenCalledWith("st-0", "Next step, {{first_name}}", "Hi {{first_name}},\n\n{{sender_name}}");
+    await waitFor(() => expect(screen.getByTestId("preview-subject").textContent).toBe("Server subject"));
+
+    await user.click(screen.getByRole("button", { name: "Create 4 messages" }));
+    await screen.findByRole("heading", { name: "Review and export" });
+    expect(screen.queryByText(/Sample: outreach drafting is off on QA/)).toBeNull();
+
+    // Edit
+    await user.click(screen.getByRole("button", { name: "Edit message to Avery Test" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit message to Avery Test" });
+    const subj = within(dialog).getByLabelText("Subject");
+    await user.clear(subj);
+    await user.type(subj, "Edited live");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.edit).toHaveBeenCalledWith("d0", { subject: "Edited live", body: "Hi Avery, body" }));
+    await waitFor(() => expect(screen.getByTestId("count-Edited, not approved").textContent).toBe("1"));
+
+    // Approve one
+    await user.click(screen.getByRole("button", { name: "Approve message to Marcus Test" }));
+    await waitFor(() => expect(api.edit).toHaveBeenCalledWith("d1", { approve: true }));
+    await waitFor(() => expect(screen.getByTestId("count-Approved").textContent).toBe("1"));
+
+    // Retry: the server job can still fail; its error stays
+    await user.click(screen.getByRole("button", { name: "Try again for Sofia Test" }));
+    await waitFor(() => expect(api.retry).toHaveBeenCalledWith("d3"));
+    expect(screen.getByTestId("count-Couldn't draft").textContent).toBe("1");
+    expect(within(screen.getByTestId("draft-st-3")).getByText(/sample failure/)).toBeTruthy();
+
+    // Approve all
+    await user.click(screen.getByRole("button", { name: "Approve all drafts" }));
+    await waitFor(() => expect(api.approveAll).toHaveBeenCalledWith("job-real"));
+    await waitFor(() => expect(screen.getByTestId("count-Approved").textContent).toBe("3"));
+
+    // Export: CRS's CSV, no SAMPLE prefix
+    await user.click(screen.getByRole("button", { name: "Export 3 approved (CSV)" }));
+    await waitFor(() => expect(api.exportCsv).toHaveBeenCalledWith("job-real"));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    const csv = await blobText(blobs[0]);
+    expect(csv).not.toContain("[SAMPLE");
+    expect(csv).toContain("Real subject");
+    expect(clicked[0]).toMatch(/^outreach-ready-to-convert-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(screen.getByTestId("count-Exported").textContent).toBe("3");
+    await expectClean();
+  });
+
+  it("keeps everything local for a sample job even when the API is given", async () => {
+    const user = userEvent.setup();
+    const api = { edit: vi.fn(), approveAll: vi.fn(), retry: vi.fn(), exportCsv: vi.fn(), preview: vi.fn() };
+    const startJob = vi.fn(async (i: StartJobInput) => jobDraft(i));
+    render(<OutreachFlow {...flowProps(startJob)} api={api} />);
+    await user.click(screen.getByRole("button", { name: "Preview for one student" }));
+    expect(screen.getByTestId("preview-subject").textContent).toBe("Next step, Avery");
+    await user.click(screen.getByRole("button", { name: "Create 4 messages" }));
+    await screen.findByRole("heading", { name: "Review and export" });
+    expect(screen.getByText(/Sample: outreach drafting is off on QA/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Approve all drafts" }));
+    await user.click(screen.getByRole("button", { name: "Export 4 approved (CSV)" }));
+    expect(clicked[0]).toMatch(/^SAMPLE-outreach-/);
+    expect(api.approveAll).not.toHaveBeenCalled();
+    expect(api.exportCsv).not.toHaveBeenCalled();
+    expect(api.preview).not.toHaveBeenCalled();
+  });
+
+  it("shows Sent and Delivery failed, with the delivery error, and locks both", async () => {
+    const user = userEvent.setup();
+    const startJob = vi.fn(async (i: StartJobInput) => {
+      const j = realJob(i);
+      j.data.drafts[0] = { ...j.data.drafts[0], state: "sent" };
+      j.data.drafts[1] = { ...j.data.drafts[1], state: "delivery_failed", error: "Mailbox full" };
+      return j;
+    });
+    render(<OutreachFlow {...flowProps(startJob)} />);
+    await user.click(screen.getByRole("button", { name: "Create 4 messages" }));
+    await screen.findByRole("heading", { name: "Review and export" });
+    const sent = within(screen.getByTestId("draft-st-0"));
+    expect(sent.getByText("Sent")).toBeTruthy();
+    expect(sent.queryByRole("button", { name: /Edit/ })).toBeNull();
+    const bounced = within(screen.getByTestId("draft-st-1"));
+    expect(bounced.getByText("Delivery failed")).toBeTruthy();
+    expect(bounced.getByText("Mailbox full")).toBeTruthy();
+    expect(screen.getByTestId("count-Sent").textContent).toBe("1");
+    expect(screen.getByTestId("count-Delivery failed").textContent).toBe("1");
+  });
+
   it("explains a group with outreach off", async () => {
     render(<OutreachFlow {...flowProps(vi.fn())} group={GROUPS[1]} />);
     expect(screen.getByText("Outreach is off for Not Started")).toBeTruthy();
@@ -323,7 +490,7 @@ describe("SettingsView", () => {
     const user = userEvent.setup();
     const preview = vi.fn(async (_t: CrsThresholds) => ({
       sample: true as const,
-      data: [{ school_id: "s1", school_name: "Sample University", status_up: 4, status_down: 9, group_only: 2 }],
+      data: [{ school_id: "s1", school_name: "Sample University", status_up: 4, status_down: 9, group_only: 2, no_row: 0 }],
     }));
     render(<SettingsView config={config} groups={GROUPS} statuses={[]} preview={preview} />);
     await expectClean();
@@ -339,6 +506,9 @@ describe("SettingsView", () => {
     });
     const row = await screen.findByRole("row", { name: /Sample University/ });
     expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["↑ 4", "↓ 9", "2"]);
+    expect(screen.queryByRole("columnheader", { name: "No grid row" })).toBeNull();
+    expect(screen.getAllByText("Sample data").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Saved by System/)).toBeTruthy();
 
     expect(screen.getByRole("button", { name: "Save as a new version" }).hasAttribute("disabled")).toBe(true);
 
@@ -349,6 +519,40 @@ describe("SettingsView", () => {
 
     expect(screen.getByText("EG04")).toBeTruthy();
     expect(screen.getByText(/no student_id column/)).toBeTruthy();
+    await expectClean();
+  });
+
+  it("real config: no sample labels, a No grid row column when needed, summaries only when present", async () => {
+    const user = userEvent.setup();
+    const real: Sample<CrsActiveConfig> = {
+      sample: false,
+      data: {
+        ...config.data,
+        history: [
+          { version: "2026-12-18.2", summary: null, saved_by: "lynn", saved_at: "2026-12-18T00:00:00Z", live: true },
+          { version: "2026-12-17.1", summary: "Reference package", saved_by: "System", saved_at: "2026-12-17T00:00:00Z", live: false },
+        ],
+      },
+    };
+    const preview = vi.fn(async (_t: CrsThresholds) => ({
+      sample: false,
+      data: [
+        { school_id: "s1", school_name: "Sample University", status_up: 4, status_down: 9, group_only: 2, no_row: 3 },
+        { school_id: "s2", school_name: "Other University", status_up: 0, status_down: 1, group_only: 0, no_row: 0 },
+      ],
+    }));
+    render(<SettingsView config={real} groups={GROUPS} statuses={[]} preview={preview} />);
+    expect(screen.queryByText("Sample data")).toBeNull();
+    expect(screen.getAllByText(/Saving from the Admin Hub isn.t built yet in CRS\./).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Saved by lynn/)).toBeTruthy();
+    expect(screen.getByText("Reference package")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Roll back to 2026-12-17.1" }).hasAttribute("disabled")).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Preview: who changes" }));
+    const row = await screen.findByRole("row", { name: /Sample University/ });
+    expect(screen.getByRole("columnheader", { name: "No grid row" })).toBeTruthy();
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["↑ 4", "↓ 9", "2", "3"]);
+    expect(screen.queryByText("Sample data")).toBeNull();
     await expectClean();
   });
 });

@@ -59,6 +59,9 @@ export interface CrsResultRow {
   last_name: string | null;
   email: string | null;
   school_name: string | null;
+  /** The student's last counted action (140). */
+  last_active_at: string | null;
+  last_activity_label: string | null;
 }
 
 /** v_schools: one row per school the caller can see. */
@@ -67,6 +70,8 @@ export interface CrsSchoolRow {
   name: string | null;
   scored_students: number;
   last_computed_at: string | null;
+  /** When the school's current CRS year started (its Fall term start, else 15 Aug). ISO date. */
+  school_year_start: string | null;
 }
 
 /** v_group_counts and rpc/group_counts_as_of. */
@@ -162,6 +167,9 @@ export interface CrsOutreachMessageRow {
   actor_name: string | null;
   body: string | null;
   draft_id: string;
+  /** Staff edited the draft before approving it (160). */
+  edited: boolean | null;
+  approved_at: string | null;
 }
 
 /** v_outreach_jobs: one row per job that has exported messages. */
@@ -182,6 +190,11 @@ export interface CrsOutreachJobRow {
   delivery_failed: number;
   exported_by: string | null;
   last_at: string;
+  started_at: string | null;
+  first_exported_at: string | null;
+  /** Messages approved, and of those edited before approval (160). */
+  approved: number | null;
+  edited: number | null;
 }
 
 /** v_outreach_summary: per school, month and group. */
@@ -214,9 +227,12 @@ export interface CrsPage<T> {
 // screen renders comes wrapped in `Sample<T>`, so the screen can label it.
 // ---------------------------------------------------------------------------------------------------
 
-/** Fixture data a screen must label as sample. */
+/**
+ * Data from the adapter (`crs-server/pending.ts`). `sample` is true when it is fixture data, which the screen must
+ * label; false when CRS served it.
+ */
 export interface Sample<T> {
-  sample: true;
+  sample: boolean;
   data: T;
 }
 
@@ -244,25 +260,34 @@ export interface CrsStudentActivity {
   last30: number;
   prior30: number;
   byArea30: { area: CrsArea; count: number }[];
+  lastActiveAt?: string | null;
+  lastActivityLabel?: string | null;
+  /** Since the school year started. */
+  applicationsThisYear?: number | null;
+  advancedThisYear?: number | null;
 }
 
 export interface CrsFoundationPiece {
   id: string;
   label: string;
   done: boolean;
+  /** When it was first put in place. */
+  since?: string | null;
 }
 
 /** Per exported job: of the students reached, how many moved up a status since. */
 export interface CrsOutreachEffect {
   job_id: string;
   reached: number;
-  /** Null when too soon to tell (under 14 days). */
+  /** Null when too soon to tell (under 30 days observed). */
   moved_up: number | null;
 }
 
 export interface CrsSchoolInsights {
-  imported: number;
-  signedIn: number;
+  /** Scored students (CRS can't count imported or signed-in students yet: null). */
+  scored: number;
+  imported: number | null;
+  signedIn: number | null;
   active30: number;
   active30AllSchoolsPct: number;
   notStarted: number;
@@ -271,7 +296,7 @@ export interface CrsSchoolInsights {
   foundationPieces: { label: string; pct: number }[];
 }
 
-export type CrsDraftState = "draft" | "edited" | "approved" | "failed" | "exported";
+export type CrsDraftState = "draft" | "edited" | "approved" | "failed" | "exported" | "sent" | "delivery_failed";
 
 export interface CrsOutreachDraft {
   draft_id: string;
@@ -323,7 +348,7 @@ export interface CrsGridRow {
 
 export interface CrsConfigVersion {
   version: string;
-  summary: string;
+  summary: string | null;
   saved_by: string;
   saved_at: string;
   live: boolean;
@@ -343,6 +368,8 @@ export interface CrsConfigPreviewRow {
   status_up: number;
   status_down: number;
   group_only: number;
+  /** Students the edit would leave with no grid row. */
+  no_row: number;
 }
 
 export interface CrsCalendarTerm {
@@ -353,9 +380,268 @@ export interface CrsCalendarTerm {
   starts: string | null;
   ends: string | null;
   starts_crs_year: boolean;
+  is_active?: boolean | null;
 }
 
 export interface CrsSchoolCalendar {
   terms: CrsCalendarTerm[];
+  /** When the school's current CRS year started (ISO date). */
+  current_year_start?: string | null;
+  /** When the platform last sent the terms. Terms are edited on the platform, not in CRS. */
+  synced_at?: string | null;
   last_changed: { by: string; where: string; at: string } | null;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Rows CRS added on 18 Dec (db/schema 140-190)
+// ---------------------------------------------------------------------------------------------------
+
+/** v_student_activity: one counted action. */
+export interface CrsActivityRow {
+  signal_id: number | string;
+  student_id: string;
+  school_id: string;
+  occurred_at: string;
+  event_code: string;
+  label: string;
+  tile: string;
+  area: string;
+  band: string;
+}
+
+/** v_student_activity_by_area. */
+export interface CrsActivityByAreaRow {
+  student_id: string;
+  school_id: string;
+  area: string;
+  actions_30d: number;
+}
+
+/** v_student_foundation: one Foundation piece for one student. */
+export interface CrsStudentFoundationRow {
+  student_id: string;
+  school_id: string;
+  facet: string;
+  label: string;
+  weight: number;
+  in_place: boolean;
+  first_at: string | null;
+  sort_order: number | null;
+}
+
+/** v_student_activity_summary. */
+export interface CrsActivitySummaryRow {
+  student_id: string;
+  school_id: string;
+  last_active_at: string | null;
+  last_activity_label: string | null;
+  actions_30d: number;
+  actions_prev_30d: number;
+  school_year_start: string | null;
+  applications_this_year: number;
+  advanced_this_year: number;
+  foundation_in_place: number;
+  foundation_total: number;
+}
+
+/** rpc/movement_summary. */
+export interface CrsMovementSummaryRow {
+  school_id: string;
+  program_year: number | null;
+  students: number;
+  moved_up: number;
+  moved_down: number;
+  group_only: number;
+  no_status_then: number;
+}
+
+/** v_outreach_effect: one exported job. */
+export interface CrsOutreachEffectRow {
+  job_id: string;
+  school_id: string;
+  first_reached_at: string;
+  students_reached: number;
+  moved_up_30d: number;
+  moved_down_30d: number;
+  days_observed: number;
+  window_complete: boolean;
+}
+
+/** rpc/config_active (staff only). */
+export interface CrsConfigActiveRow {
+  version: string;
+  created_by: string | null;
+  created_at: string;
+  published_at: string | null;
+  // The full scoring configuration (crs_config.json shape).
+  config: Record<string, unknown>;
+}
+
+/** v_config_versions (staff only). */
+export interface CrsConfigVersionRow {
+  version: string;
+  created_by: string | null;
+  created_at: string;
+  published_at: string | null;
+  live: boolean;
+}
+
+/** rpc/config_preview_summary. */
+export interface CrsConfigPreviewSummaryRow {
+  school_id: string;
+  school_name: string | null;
+  moved_up: number;
+  moved_down: number;
+  group_only: number;
+  no_row: number;
+}
+
+/** v_school_activity. */
+export interface CrsSchoolActivityRow {
+  school_id: string;
+  scored_students: number;
+  active_30d: number;
+  not_started: number;
+}
+
+/** v_school_activity_by_area. */
+export interface CrsSchoolAreaRow {
+  school_id: string;
+  area: string;
+  actions_30d: number;
+  students_30d: number;
+}
+
+/** v_school_foundation. */
+export interface CrsSchoolFoundationRow {
+  school_id: string;
+  facet: string;
+  label: string;
+  weight: number;
+  students_with: number;
+  students: number;
+}
+
+/** rpc/outreach_effect_summary. */
+export interface CrsOutreachEffectSummaryRow {
+  school_id: string;
+  reached: number;
+  reached_moved_up: number;
+  not_reached: number;
+  not_reached_moved_up: number;
+}
+
+/** v_school_terms. */
+export interface CrsSchoolTermRow {
+  school_id: string;
+  term_id: string | null;
+  name: string | null;
+  starts: string;
+  ends: string | null;
+  is_active: boolean | null;
+  crs_year: number | null;
+  starts_crs_year: boolean;
+  synced_at: string | null;
+}
+
+/** v_outreach_jobs_open: a job still in progress. */
+export interface CrsOutreachOpenJobRow {
+  job_id: string;
+  school_id: string;
+  created_at: string;
+  started_by: string | null;
+  sender_name: string | null;
+  mode: "broadcast" | "personalized" | (string & {});
+  engagement_group_id: string | null;
+  status: string | null;
+  program_year: number | null;
+  state: string;
+  subject: string | null;
+  draft: number;
+  edited: number;
+  approved: number;
+  failed: number;
+  total: number;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The outreach API (steppingstone-crs outreach/api.py). Off on QA: the adapter answers with fixtures in
+// these same shapes until a hub sets CRS_OUTREACH_URL.
+// ---------------------------------------------------------------------------------------------------
+
+/** A target: a group (with optional status and year) or chosen students. */
+export interface CrsOutreachTarget {
+  school_id?: string;
+  engagement_group_id: string;
+  status?: string | null;
+  program_year?: number | null;
+  student_ids?: string[];
+}
+
+/** POST /outreach/group-context. */
+export interface CrsGroupContextResponse {
+  engagement_group_id: string;
+  engagement_group: string;
+  engagement: string;
+  statuses: string[];
+  school_name: string | null;
+  program_years: number[];
+  students: number;
+  top_missing_facets: { facet: string; students: number }[];
+  /** Keys carry the configured windows, e.g. application_last_180_days. */
+  students_with: Record<string, number>;
+}
+
+/** POST /outreach/broadcast-drafts. */
+export interface CrsBroadcastDraftResponse {
+  request_id: string;
+  subject: string;
+  body: string;
+}
+
+/** GET /outreach/jobs/{id}/drafts, one row. `status` is the draft's state. */
+export interface CrsApiDraftRow {
+  draft_id: string;
+  student_id: string;
+  engagement_group_id: string | null;
+  student_status: string | null;
+  subject: string | null;
+  body: string | null;
+  status: CrsDraftState;
+  error: string | null;
+  edited_by: string | null;
+  edited_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+}
+
+/** Review tallies (GET /outreach/jobs/{id} `review`, approve-all). */
+export interface CrsReviewCounts {
+  draft: number;
+  edited: number;
+  approved: number;
+  failed: number;
+  exported: number;
+  sent: number;
+  delivery_failed: number;
+  total: number;
+  edited_ever: number;
+}
+
+/** GET /outreach/jobs/{id}. `state` is queued | running | done | failed. */
+export interface CrsApiJob {
+  job_id: string;
+  school_id: string;
+  mode: "broadcast" | "personalized";
+  engagement_group_id: string | null;
+  status: string | null;
+  program_year: number | null;
+  state: string;
+  counts: { students?: number; made?: number; skipped?: number; failed?: number } | null;
+  subject: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  review: CrsReviewCounts;
 }

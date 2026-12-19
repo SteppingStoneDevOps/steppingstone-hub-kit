@@ -2,9 +2,8 @@
  * One student's CRS page (design: StudentDetail.dc.html). Server-safe: no state; the disclosures are
  * native <details>.
  *
- * REAL: header, status and group, outcome, outcome status, progress this school year, full history,
- * outreach history. SAMPLE (crs-server/pending.ts, labelled): actions last 30 days, foundation pieces,
- * recent activity.
+ * REAL: everything. Activity and Foundation pieces come through crs-server/pending.ts and carry the sample
+ * label only when the adapter answers with fixtures (`sample: true`).
  *
  * Left out of the design on purpose: Ask Stella, Career Launch Plan, Advising, Classes, Direction, the
  * student ID, "On the platform since", Class of, major, the "Record an outcome" form, and who/when set
@@ -52,6 +51,8 @@ export interface StudentDetailViewProps {
   backLabel: string;
   /** ISO date standing in for today (tests). */
   today?: string;
+  /** The school's CRS year start (v_schools.school_year_start). Without it, schoolYearStart(today). */
+  yearStart?: string | null;
 }
 
 const linkButton =
@@ -116,13 +117,16 @@ export function StudentDetailView({
   canStartOutreach,
   backHref,
   backLabel,
-  today, variant = "page" }: StudentDetailViewProps) {
+  today,
+  yearStart: schoolYearStartIso,
+  variant = "page",
+}: StudentDetailViewProps) {
   const TitleTag = variant === "tab" ? "h2" : "h1";
   const name = studentName(student);
   const firstName = student.first_name?.trim() || null;
   const order = statusOrder(statuses);
   const now = today ? new Date(today) : new Date();
-  const yearStart = schoolYearStart(now).toISOString();
+  const yearStart = schoolYearStartIso ? schoolYearStartIso.slice(0, 10) : schoolYearStart(now).toISOString();
 
   const historyDesc = [...history].sort(byDateDesc((h) => h.changed_at));
   const since = historyDesc.find(
@@ -144,6 +148,15 @@ export function StudentDetailView({
   const delta = act.last30 - act.prior30;
   const done = pieces.data.filter((p) => p.done);
   const missing = pieces.data.filter((p) => !p.done);
+
+  const lastActiveAt = student.last_active_at ?? act.lastActiveAt ?? null;
+  const lastActivityLabel = student.last_activity_label ?? act.lastActivityLabel ?? null;
+  const apps = act.applicationsThisYear;
+  const advanced = act.advancedThisYear ?? 0;
+  const applicationsLine =
+    apps != null
+      ? `${apps} ${apps === 1 ? "application" : "applications"} this school year${advanced > 0 ? `, ${advanced} advanced` : ""}`
+      : null;
 
   const showMessage = Boolean(canStartOutreach && student.outreach && student.engagement_group_id);
 
@@ -213,13 +226,23 @@ export function StudentDetailView({
           At a glance
         </h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile label="Actions, last 30 days" sample>
+          <Tile label="Last active">
+            {lastActiveAt ? (
+              <>
+                <div className="font-display text-2xl font-bold text-fg">{formatDate(lastActiveAt)}</div>
+                {lastActivityLabel ? <div className="text-xs text-muted">{lastActivityLabel}</div> : null}
+              </>
+            ) : (
+              <div className="font-display text-2xl font-bold text-fg">No activity yet</div>
+            )}
+          </Tile>
+          <Tile label="Actions, last 30 days" sample={activity.sample}>
             <div className="font-display text-2xl font-bold text-fg">{act.last30}</div>
             <div className="text-xs text-muted">
               {delta > 0 ? `↑ from ${act.prior30}` : delta < 0 ? `↓ from ${act.prior30}` : `Same as the 30 days before`}
             </div>
           </Tile>
-          <Tile label="Foundation pieces" sample>
+          <Tile label="Foundation pieces" sample={pieces.sample}>
             <div className="font-display text-2xl font-bold text-fg">
               {done.length} of {pieces.data.length}
             </div>
@@ -229,19 +252,7 @@ export function StudentDetailView({
           </Tile>
           <Tile label="Outcome this school year">
             <div className="font-display text-2xl font-bold text-fg">{outcomeLabel(student.outcome_type)}</div>
-            <div className="text-xs text-muted">Resets each Fall</div>
-          </Tile>
-          <Tile label="Last outreach">
-            {student.latest_outreach_at ? (
-              <>
-                <div className="font-display text-2xl font-bold text-fg">{formatDate(student.latest_outreach_at)}</div>
-                {student.latest_outreach_subject ? (
-                  <div className="text-xs text-muted">{student.latest_outreach_subject}</div>
-                ) : null}
-              </>
-            ) : (
-              <div className="font-display text-2xl font-bold text-fg">Never</div>
-            )}
+            <div className="text-xs text-muted">{applicationsLine ? `${applicationsLine} · resets each Fall` : "Resets each Fall"}</div>
           </Tile>
         </div>
       </section>
@@ -315,9 +326,9 @@ export function StudentDetailView({
       </Card>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Recent activity (sample) */}
+        {/* Recent activity */}
         <Card>
-          <H2 sample>Recent activity</H2>
+          <H2 sample={activity.sample}>Recent activity</H2>
           {act.items.length === 0 ? (
             <p className="text-sm text-muted">No counted actions yet.</p>
           ) : (
@@ -344,9 +355,9 @@ export function StudentDetailView({
         </Card>
 
         <div className="flex flex-col gap-4">
-          {/* Foundation pieces (sample) */}
+          {/* Foundation pieces */}
           <Card>
-            <H2 sample aside={<span className="text-xs text-muted">{done.length} of {pieces.data.length} in place</span>}>
+            <H2 sample={pieces.sample} aside={<span className="text-xs text-muted">{done.length} of {pieces.data.length} in place</span>}>
               Foundation pieces
             </H2>
             <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -361,6 +372,9 @@ export function StudentDetailView({
                   <span aria-hidden>{p.done ? "✓" : "○"}</span>
                   {p.label}
                   <span className={p.done ? "sr-only" : "text-xs"}>{p.done ? "(in place)" : "missing"}</span>
+                  {p.done && p.since ? (
+                    <span className="ml-auto text-xs text-muted">since {formatDate(p.since, { short: true })}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -380,6 +394,13 @@ export function StudentDetailView({
                 <dd className="text-fg">{student.outcome_status ?? "Not set"}</dd>
                 <dd className="text-xs text-muted">Set by the student in the Student Hub</dd>
               </div>
+              {applicationsLine ? (
+                <div>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-muted">Applications</dt>
+                  <dd className="text-fg">{applicationsLine}</dd>
+                </div>
+              ) : null}
+
             </dl>
           </Card>
         </div>
@@ -387,7 +408,15 @@ export function StudentDetailView({
 
       {/* Outreach history (real) */}
       <Card>
-        <H2>Outreach history</H2>
+        <H2
+          aside={
+            <span className="text-xs text-muted" data-testid="last-outreach">
+              Last outreach: {student.latest_outreach_at ? formatDate(student.latest_outreach_at) : "never"}
+            </span>
+          }
+        >
+          Outreach history
+        </H2>
         {outreachDesc.length === 0 ? (
           <p className="text-sm text-muted">No outreach to {firstName ?? "this student"} yet.</p>
         ) : (

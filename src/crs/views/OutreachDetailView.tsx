@@ -1,9 +1,7 @@
 /*
- * One export (design: OutreachDetail.dc.html). REAL: v_outreach_jobs + v_outreach_history; the
- * "Since then" effect is SAMPLE (getOutreachEffect) and labelled so.
- *
- * Left out: "edited before approval" and approval times. CRS doesn't serve them (v_outreach_history has
- * no edited flag or approved_at).
+ * One export (design: OutreachDetail.dc.html). REAL: v_outreach_jobs + v_outreach_history, and the
+ * "Since then" effect (getOutreachEffect, v_outreach_effect). The sample label shows only if the adapter
+ * answers with fixtures.
  */
 import Link from "next/link";
 import { Card } from "../../Card";
@@ -24,7 +22,7 @@ export interface OutreachDetailViewProps {
   /** student_id -> name and email. */
   students: Record<string, OutreachStudentContact>;
   groups: CrsGroupRow[];
-  /** Sample until CRS serves it. */
+  /** v_outreach_effect for this job (getOutreachEffect). */
   effect?: Sample<CrsOutreachEffect>;
 }
 
@@ -75,23 +73,28 @@ export function OutreachDetailView({ base, job, messages, students, groups, effe
           {job.sender_name ?? job.started_by ?? "—"}
           <div className="mt-0.5 text-xs text-muted">{formatDateTime(job.created_at)}</div>
         </Fact>
-        <Fact label="Exported">
+        <Fact label="Approved and exported">
           {job.exported_by ?? "—"}
+          {job.approved != null ? (
+            <div className="mt-0.5 text-xs text-muted" data-testid="approved-line">
+              {job.approved} approved, {job.edited ?? 0} edited before approval
+            </div>
+          ) : null}
           <div className="mt-0.5 text-xs text-muted">
-            {job.exported} exported · {formatDateTime(job.last_at)}
+            {job.exported} exported · {formatDateTime(job.first_exported_at ?? job.last_at)}
           </div>
         </Fact>
         <Fact label="Since then">
           {effect ? (
             <>
-              <SampleDataNote className="mb-1" />
+              {effect.sample ? <SampleDataNote className="mb-1" /> : null}
               <div>
                 {effect.data.moved_up == null
                   ? "Too soon to tell"
                   : `${effect.data.moved_up} of ${effect.data.reached} moved up`}
               </div>
               <div className="mt-0.5 text-xs text-muted">
-                {effect.data.moved_up == null ? "Shown 14 days after the export" : "a status, since the export"}
+                {effect.data.moved_up == null ? "Shown 30 days after the export" : "a status, since the export"}
               </div>
             </>
           ) : (
@@ -104,7 +107,7 @@ export function OutreachDetailView({ base, job, messages, students, groups, effe
 
       <p className="text-xs text-faint">
         What you see is exactly what went into the CSV. An exported message can&apos;t be changed. Only messages
-        that were exported are kept here.
+        that were approved and exported are kept here.
       </p>
     </div>
   );

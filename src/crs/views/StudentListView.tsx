@@ -3,7 +3,7 @@
  * is a link or a GET form, so the list works without JavaScript; the hub reads the same params with
  * `parseStudentListParams` and pages on the server.
  *
- * Left out of the design on purpose: Major, Classes and Last activity columns, the ID line, the class
+ * Left out of the design on purpose: Major and Classes columns, the ID line, the class
  * filter (CRS has none of those fields; classes are out of scope).
  */
 import Link from "next/link";
@@ -251,6 +251,7 @@ export function StudentListView({
                   <th scope="col" className="px-4 py-3">Engagement group</th>
                   <th scope="col" className="px-4 py-3">Outcome this year</th>
                   <th scope="col" className="px-4 py-3">Outcome status</th>
+                  <th scope="col" className="px-4 py-3">Last activity</th>
                   <th scope="col" className="px-4 py-3">Last outreach</th>
                 </tr>
               </thead>
@@ -275,6 +276,16 @@ export function StudentListView({
                     </td>
                     <td className="px-4 py-3 text-fg">{outcomeLabel(r.outcome_type)}</td>
                     <td className="px-4 py-3 text-fg">{r.outcome_status ?? "—"}</td>
+                    <td className="px-4 py-3" data-testid={`last-activity-${r.student_id}`}>
+                      {r.last_active_at ? (
+                        <>
+                          <div className="text-fg">{r.last_activity_label ?? "Activity"}</div>
+                          <div className="text-xs text-muted">{formatDate(r.last_active_at, { short: true })}</div>
+                        </>
+                      ) : (
+                        <span className="text-faint">None yet</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       {r.latest_outreach_at ? (
                         <>

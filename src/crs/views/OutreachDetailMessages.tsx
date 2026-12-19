@@ -40,13 +40,15 @@ export function OutreachDetailMessages({
     );
   }
   const who = contact(selected.student_id);
+  const editedCount = messages.filter((m) => m.edited).length;
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
       <Card className="p-0">
-        <h2 className="border-b border-border-soft px-4 py-3 text-sm font-semibold text-fg">
-          Messages ({messages.length})
-        </h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border-soft px-4 py-3">
+          <h2 className="text-sm font-semibold text-fg">Messages ({messages.length})</h2>
+          {editedCount > 0 ? <span className="text-xs text-muted">{editedCount} edited before approval</span> : null}
+        </div>
         <ul className="max-h-[32rem] overflow-y-auto" aria-label="Messages in this export">
           {messages.map((m) => {
             const on = m.message_id === selected.message_id;
@@ -61,7 +63,10 @@ export function OutreachDetailMessages({
                   }`}
                 >
                   <span className="block text-sm font-semibold text-fg">{studentName(contact(m.student_id))}</span>
-                  <span className="mt-0.5 block truncate text-xs text-muted">{m.subject || "(no subject)"}</span>
+                  <span className="mt-0.5 block truncate text-xs text-muted">
+                    {m.subject || "(no subject)"}
+                    {m.edited ? " · edited" : ""}
+                  </span>
                 </button>
               </li>
             );
@@ -95,6 +100,8 @@ export function OutreachDetailMessages({
           </div>
         </dl>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+          {selected.edited ? <span>Edited before approval</span> : null}
+          {selected.approved_at ? <span>Approved {formatDateTime(selected.approved_at)}</span> : null}
           <span>Exported {formatDateTime(selected.sent_at)}</span>
           <Link
             href={crsRoutes.student(base, selected.student_id)}

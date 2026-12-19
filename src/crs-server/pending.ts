@@ -1,34 +1,62 @@
 /*
- * THE ADAPTER FOR WHAT CRS DOESN'T SERVE YET.
+ * THE ADAPTER BETWEEN THE SCREENS AND CRS.
  *
- * Every function here returns clearly marked sample data (`{ sample: true, data }`) so the screens can be
- * built and tested now. When CRS ships the read or action (crs-data-needs.md, package root), the body of
- * the matching function changes to call `client`; the screens don't. Nothing here writes anywhere.
+ * Every function returns `{ sample, data }`. Since CRS's 18 Dec reads (db/schema 140-190) almost everything is
+ * real (`sample: false`); what's left as sample is listed in crs-data-needs.md (package root):
+ *   - outreach actions while the outreach API is off (QA): drafts, jobs, review, export run on fixtures in the
+ *     API's own shapes. Setting CRS_OUTREACH_URL switches them to the real calls (outreach/api.py) with no
+ *     screen change;
+ *   - the settings screens fall back to the reference package only if CRS returns no active configuration.
  *
- * Values are deterministic per id (seeded), so a page renders the same on every load.
+ * Fixture values are deterministic per id (seeded), so a page renders the same on every load.
  */
 import type {
   CrsActiveConfig,
-  CrsActivityItem,
+  CrsApiDraftRow,
+  CrsApiJob,
   CrsArea,
+  CrsBroadcastDraftResponse,
+  CrsCalendarTerm,
   CrsConfigPreviewRow,
   CrsFoundationPiece,
+  CrsGridRow,
   CrsGroupContext,
+  CrsGroupContextResponse,
   CrsOutreachDraft,
   CrsOutreachEffect,
   CrsOutreachJobDraft,
   CrsResultRow,
+  CrsReviewCounts,
   CrsSchoolCalendar,
   CrsSchoolInsights,
-  CrsSchoolRow,
   CrsStudentActivity,
+  CrsThresholds,
   Sample,
 } from "../crs/types";
-import type { CrsClient } from "./client";
+import type { CrsClient, CrsQuery } from "./client";
 import { fillMergeFields } from "../crs/views/outreachShared";
 import { REFERENCE_CONFIG_VERSION, REFERENCE_GRID, REFERENCE_THRESHOLDS } from "./referenceConfig";
+import {
+  getConfigActive,
+  getOutreachEffectSummary,
+  getOutreachEffects,
+  getSchoolActivity,
+  getSchoolActivityByArea,
+  getSchoolFoundation,
+  getSchoolTerms,
+  getStudentActivityByArea,
+  getStudentActivityRows,
+  getStudentActivitySummary,
+  getStudentFoundation,
+  listConfigVersions,
+  listSchools,
+  previewConfigSummary,
+} from "./reads";
 
 const sample = <T>(data: T): Sample<T> => ({ sample: true, data });
+const real = <T>(data: T): Sample<T> => ({ sample: false, data });
+const num = (v: unknown) => Number(v) || 0;
+const pctOf = (n: number, total: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
 
 /** A small seeded generator (mulberry32 over a string hash). */
 function rng(seed: string): () => number {
@@ -90,94 +118,193 @@ const ACTIVITY_LABELS: { label: string; area: CrsArea }[] = [
   { label: "Updated profile details", area: "Profile" },
 ];
 
-/** Per-student activity: recent counted actions and the last 30 days by area. */
-export async function getStudentActivity(
-  _client: CrsClient,
-  studentId: string,
-  today: Date = new Date(),
-): Promise<Sample<CrsStudentActivity>> {
-  const r = rng(`activity:${studentId}`);
-  const n = 4 + Math.floor(r() * 8);
-  const items: CrsActivityItem[] = [];
-  let day = 0;
-  for (let i = 0; i < n; i++) {
-    day += 1 + Math.floor(r() * 4);
-    const pick = ACTIVITY_LABELS[Math.floor(r() * ACTIVITY_LABELS.length)];
-    const d = new Date(today.getTime() - day * 86_400_000);
-    items.push({ at: d.toISOString(), label: pick.label, area: pick.area });
-  }
-  const counts = new Map<CrsArea, number>();
-  for (const a of AREAS) counts.set(a, Math.floor(r() * 9));
-  const byArea30 = [...counts].map(([area, count]) => ({ area, count })).filter((x) => x.count > 0);
-  byArea30.sort((a, b) => b.count - a.count);
-  const last30 = byArea30.reduce((t, x) => t + x.count, 0);
-  return sample({ items, last30, prior30: Math.max(0, last30 + Math.floor(r() * 21) - 10), byArea30 });
+const KNOWN_AREAS = new Set<string>(AREAS);
+const asArea = (a: string): CrsArea => (KNOWN_AREAS.has(a) ? (a as CrsArea) : "Other");
+
+// ---------------------------------------------------------------------------------------------------
+// Student detail (real: v_student_activity, v_student_activity_by_area, v_student_activity_summary,
+// v_student_foundation)
+// ---------------------------------------------------------------------------------------------------
+
+/** Recent counted actions, the last 30 days by area, and the 30-day totals. */
+export async function getStudentActivity(client: CrsClient, studentId: string): Promise<Sample<CrsStudentActivity>> {
+  const [rows, byArea, summary] = await Promise.all([
+    getStudentActivityRows(client, studentId, 20),
+    getStudentActivityByArea(client, studentId),
+    getStudentActivitySummary(client, studentId),
+  ]);
+  return real({
+    items: rows.map((r) => ({ at: r.occurred_at, label: r.label, area: asArea(r.area) })),
+    last30: num(summary?.actions_30d),
+    prior30: num(summary?.actions_prev_30d),
+    byArea30: byArea
+      .map((a) => ({ area: asArea(a.area), count: num(a.actions_30d) }))
+      .filter((a) => a.count > 0)
+      .sort((a, b) => b.count - a.count),
+    lastActiveAt: summary?.last_active_at ?? null,
+    lastActivityLabel: summary?.last_activity_label ?? null,
+    applicationsThisYear: summary ? num(summary.applications_this_year) : null,
+    advancedThisYear: summary ? num(summary.advanced_this_year) : null,
+  });
 }
 
-/** Per-student Foundation pieces, done or not. */
+/** The 15 Foundation pieces, in place or not. */
 export async function getStudentFoundationPieces(
-  _client: CrsClient,
-  student: Pick<CrsResultRow, "student_id" | "foundation">,
+  client: CrsClient,
+  student: Pick<CrsResultRow, "student_id">,
 ): Promise<Sample<CrsFoundationPiece[]>> {
-  const r = rng(`pieces:${student.student_id}`);
-  // Roughly in line with the student's real Foundation score when there is one.
-  const share = student.foundation != null ? Math.min(1, Math.max(0, Number(student.foundation) / 100)) : r();
-  const done = Math.round(share * FOUNDATION_PIECES.length);
-  return sample(FOUNDATION_PIECES.map((p, i) => ({ ...p, done: i < done })));
+  const rows = await getStudentFoundation(client, student.student_id);
+  return real(rows.map((r) => ({ id: r.facet, label: r.label, done: Boolean(r.in_place), since: r.first_at })));
 }
 
-/** Outreach effect per exported job: of the students reached, how many moved up a status since. */
+// ---------------------------------------------------------------------------------------------------
+// Outreach effect (real: v_outreach_effect). Under 30 days observed = too soon to tell.
+// ---------------------------------------------------------------------------------------------------
+
 export async function getOutreachEffect(
-  _client: CrsClient,
-  jobs: { job_id: string; students: number; last_at: string }[],
-  today: Date = new Date(),
+  client: CrsClient,
+  jobs: { job_id: string; students: number; last_at?: string }[],
 ): Promise<Sample<CrsOutreachEffect[]>> {
-  return sample(
+  const rows = await getOutreachEffects(client, jobs.map((j) => j.job_id));
+  const byJob = new Map(rows.map((r) => [r.job_id, r]));
+  return real(
     jobs.map((j) => {
-      const r = rng(`effect:${j.job_id}`);
-      const tooSoon = today.getTime() - new Date(j.last_at).getTime() < 14 * 86_400_000;
+      const e = byJob.get(j.job_id);
+      if (!e) return { job_id: j.job_id, reached: j.students, moved_up: null };
       return {
         job_id: j.job_id,
-        reached: j.students,
-        moved_up: tooSoon ? null : Math.floor(r() * (j.students + 1)),
+        reached: num(e.students_reached),
+        moved_up: num(e.days_observed) < 30 ? null : num(e.moved_up_30d),
       };
     }),
   );
 }
 
-/** Staff-only insights for one school. */
+// ---------------------------------------------------------------------------------------------------
+// School insights (real: v_school_activity, v_school_activity_by_area, v_school_foundation,
+// rpc/outreach_effect_summary). Imported and signed-in counts need platform inputs CRS doesn't have: null.
+// ---------------------------------------------------------------------------------------------------
+
 export async function getSchoolInsights(
-  _client: CrsClient,
+  client: CrsClient,
   schoolId: string,
-  scoredStudents: number,
+  since: Date | string,
 ): Promise<Sample<CrsSchoolInsights>> {
-  const r = rng(`insights:${schoolId}`);
-  const imported = Math.max(scoredStudents, 1);
-  const signedIn = Math.round(imported * (0.85 + r() * 0.14));
-  const reached = 20 + Math.floor(r() * 40);
-  const effort = AREAS.map((area) => ({ area, schoolPct: 2 + Math.floor(r() * 30), allPct: 2 + Math.floor(r() * 30) }));
-  effort.sort((a, b) => b.schoolPct - a.schoolPct);
-  const pieces = FOUNDATION_PIECES.map((p) => ({ label: p.label, pct: 20 + Math.floor(r() * 78) }));
-  pieces.sort((a, b) => b.pct - a.pct);
-  return sample({
-    imported,
-    signedIn,
-    active30: Math.round(signedIn * (0.5 + r() * 0.3)),
-    active30AllSchoolsPct: 61,
-    notStarted: imported - signedIn,
-    movedUpAfterOutreach: { reached, movedUp: Math.floor(reached * (0.3 + r() * 0.3)), notReachedPct: 21 },
-    effortByArea: effort,
-    foundationPieces: pieces,
+  // Staff see every school's rows, which give the "all schools" comparisons.
+  const [activity, areas, foundation, effect] = await Promise.all([
+    getSchoolActivity(client),
+    getSchoolActivityByArea(client),
+    getSchoolFoundation(client, { schoolId }),
+    getOutreachEffectSummary(client, since, { schoolId }),
+  ]);
+  const mine = activity.find((a) => a.school_id === schoolId);
+  const allScored = activity.reduce((t, a) => t + num(a.scored_students), 0);
+  const allActive = activity.reduce((t, a) => t + num(a.active_30d), 0);
+  const schoolAreas = areas.filter((a) => a.school_id === schoolId);
+  const schoolTotal = schoolAreas.reduce((t, a) => t + num(a.actions_30d), 0);
+  const allTotal = areas.reduce((t, a) => t + num(a.actions_30d), 0);
+  const allByArea = new Map<string, number>();
+  for (const a of areas) allByArea.set(asArea(a.area), (allByArea.get(asArea(a.area)) ?? 0) + num(a.actions_30d));
+  const schoolByArea = new Map<string, number>();
+  for (const a of schoolAreas) schoolByArea.set(asArea(a.area), (schoolByArea.get(asArea(a.area)) ?? 0) + num(a.actions_30d));
+  const effortByArea = AREAS.filter((a) => schoolByArea.has(a) || allByArea.has(a))
+    .map((area) => ({
+      area,
+      schoolPct: pctOf(schoolByArea.get(area) ?? 0, schoolTotal),
+      allPct: pctOf(allByArea.get(area) ?? 0, allTotal),
+    }))
+    .sort((a, b) => b.schoolPct - a.schoolPct);
+  const e = effect.find((x) => x.school_id === schoolId);
+  return real({
+    scored: num(mine?.scored_students),
+    imported: null,
+    signedIn: null,
+    active30: num(mine?.active_30d),
+    active30AllSchoolsPct: pctOf(allActive, allScored),
+    notStarted: num(mine?.not_started),
+    movedUpAfterOutreach: {
+      reached: num(e?.reached),
+      movedUp: num(e?.reached_moved_up),
+      notReachedPct: pctOf(num(e?.not_reached_moved_up), num(e?.not_reached)),
+    },
+    effortByArea,
+    foundationPieces: foundation
+      .map((f) => ({ label: f.label, pct: pctOf(num(f.students_with), num(f.students)) }))
+      .sort((a, b) => b.pct - a.pct),
   });
 }
 
-/** What a group's broadcast draft is built from (group level, no names). */
+// ---------------------------------------------------------------------------------------------------
+// Outreach (outreach/api.py). Off on QA: every call answers with fixtures in the API's shapes until the hub
+// sets CRS_OUTREACH_URL (client.outreachOn).
+// ---------------------------------------------------------------------------------------------------
+
+export interface OutreachTargetInput {
+  /** Staff (all_schools) must name the school; a university user's own school is implied. */
+  schoolId?: string | null;
+  groupId: string;
+  status?: string | null;
+  programYear?: number | null;
+  studentIds?: string[];
+}
+
+function targetBody(t: OutreachTargetInput) {
+  return {
+    ...(t.schoolId ? { school_id: t.schoolId } : {}),
+    engagement_group_id: t.groupId,
+    ...(t.status ? { status: t.status } : {}),
+    ...(t.programYear != null ? { program_year: t.programYear } : {}),
+    ...(t.studentIds?.length ? { student_ids: t.studentIds } : {}),
+  };
+}
+
+/** Foundation facet ids as group-context sends them, to display labels. */
+const FACET_LABEL: Record<string, string> = {
+  onboarding: "Onboarding",
+  snapshot: "Snapshot",
+  resume: "Résumé",
+  "base resume": "Base résumé",
+  statement: "Professional statement",
+  "career direction": "Career direction",
+  education: "Education",
+  portfolio: "Portfolio item",
+  "search preferences": "Search preferences",
+  skills: "Skills",
+  profile: "Profile details",
+  location: "Home location",
+  assessment: "Assessment",
+  photo: "Profile photo",
+  phone: "Phone",
+};
+
+/** Map POST /outreach/group-context's answer to what the compose screen shows. */
+export function toGroupContext(r: CrsGroupContextResponse): CrsGroupContext {
+  const w = r.students_with ?? {};
+  const key = (prefix: string) => Object.keys(w).find((k) => k.startsWith(prefix));
+  const top = r.top_missing_facets?.[0];
+  return {
+    students: num(r.students),
+    withApplication180: num(w[key("application_last_") ?? ""]),
+    withInternshipRequest: num(w.internship_request),
+    sawAdvisor180: num(w[key("advisor_appointment_last_") ?? ""]),
+    mostOftenMissing: top ? FACET_LABEL[top.facet] ?? top.facet : null,
+  };
+}
+
+/** What a broadcast draft is built from (the group as a whole, no names). */
 export async function getGroupContext(
-  _client: CrsClient,
+  client: CrsClient,
   schoolId: string | null,
   groupId: string,
   students: number,
+  target: Omit<OutreachTargetInput, "schoolId" | "groupId"> = {},
 ): Promise<Sample<CrsGroupContext>> {
+  if (client.outreachOn) {
+    const r = await client.outreach<CrsGroupContextResponse>("POST", "outreach/group-context", {
+      body: targetBody({ schoolId, groupId, ...target }),
+    });
+    return real(toGroupContext(r));
+  }
   const r = rng(`ctx:${schoolId}:${groupId}`);
   return sample({
     students,
@@ -202,22 +329,186 @@ Reply to this email and I'll help you pick where to start.
 {{sender_name}}
 Career Services, {{school_name}}`;
 
-/** Draft one message for a group (the model call CRS will make). */
+/** Draft one message for a group (POST /outreach/broadcast-drafts). Call again for a fresh draft. */
 export async function draftBroadcast(
-  _client: CrsClient,
-  _groupId: string,
+  client: CrsClient,
+  groupId: string,
+  target: Omit<OutreachTargetInput, "groupId"> & { senderName?: string | null } = {},
 ): Promise<Sample<{ subject: string; body: string }>> {
+  if (client.outreachOn) {
+    const r = await client.outreach<CrsBroadcastDraftResponse>("POST", "outreach/broadcast-drafts", {
+      body: { ...targetBody({ groupId, ...target }), ...(target.senderName ? { sender_name: target.senderName } : {}) },
+    });
+    return real({ subject: r.subject, body: r.body });
+  }
   return sample({ subject: BROADCAST_SUBJECT, body: BROADCAST_BODY });
 }
 
 export { fillMergeFields };
 
+export interface StartOutreachJobInput {
+  mode: "broadcast" | "personalized";
+  groupId: string;
+  groupName: string;
+  status: string;
+  programYear: number | null;
+  startedBy: string;
+  students: Pick<CrsResultRow, "student_id" | "first_name" | "last_name" | "email" | "school_name" | "program_year">[];
+  subject?: string;
+  body?: string;
+  /** Staff only: the school the job is for. */
+  schoolId?: string | null;
+}
+
+const toDraft = (
+  d: CrsApiDraftRow,
+  who: Map<string, Pick<CrsResultRow, "first_name" | "last_name" | "email">>,
+): CrsOutreachDraft => {
+  const p = who.get(d.student_id);
+  return {
+    draft_id: d.draft_id,
+    student_id: d.student_id,
+    first_name: p?.first_name ?? "",
+    last_name: p?.last_name ?? "",
+    email: p?.email ?? "",
+    subject: d.subject ?? "",
+    body: d.body ?? "",
+    state: d.status,
+    ...(d.error ? { error: d.error } : {}),
+  };
+};
+
+/** GET /outreach/jobs/{id}/drafts, every page. */
+export async function getOutreachDrafts(client: CrsClient, jobId: string): Promise<CrsApiDraftRow[]> {
+  const out: CrsApiDraftRow[] = [];
+  for (let offset = 0; offset < 10_000; offset += 200) {
+    const q: CrsQuery = { offset, limit: 200 };
+    const page = await client.outreach<{ drafts: CrsApiDraftRow[]; total: number }>(
+      "GET",
+      `outreach/jobs/${encodeURIComponent(jobId)}/drafts`,
+      { query: q },
+    );
+    out.push(...page.drafts);
+    if (out.length >= page.total || page.drafts.length === 0) break;
+  }
+  return out;
+}
+
+/** GET /outreach/jobs/{id}: state (queued, running, done, failed) and review tallies. */
+export async function getOutreachJobStatus(client: CrsClient, jobId: string): Promise<CrsApiJob> {
+  return client.outreach<CrsApiJob>("GET", `outreach/jobs/${encodeURIComponent(jobId)}`);
+}
+
 /**
- * Start an outreach job (broadcast or personalized) for real students, returning sample drafts. The
- * outreach API is off on QA, so nothing is stored: the job lives in the page that started it.
+ * Start a job (POST /outreach/jobs), wait for the worker (up to `waitMs`), and return its drafts. With the
+ * outreach API off, sample drafts for the real students; nothing is stored.
  */
 export async function startOutreachJob(
-  _client: CrsClient,
+  client: CrsClient,
+  input: StartOutreachJobInput,
+  opts: { now?: Date; waitMs?: number; pollMs?: number } = {},
+): Promise<Sample<CrsOutreachJobDraft>> {
+  const now = opts.now ?? new Date();
+  if (!client.outreachOn) return sampleOutreachJob(input, now);
+  const { job_id } = await client.outreach<{ job_id: string; status: string }>("POST", "outreach/jobs", {
+    body: {
+      ...targetBody({
+        schoolId: input.schoolId,
+        groupId: input.groupId,
+        status: input.status || null,
+        programYear: input.programYear,
+        studentIds: input.students.map((s) => s.student_id),
+      }),
+      mode: input.mode,
+      sender_name: input.startedBy,
+      ...(input.mode === "broadcast" ? { subject: input.subject, body: input.body } : {}),
+    },
+  });
+  const deadline = Date.now() + (opts.waitMs ?? 25_000);
+  let job = await getOutreachJobStatus(client, job_id);
+  while ((job.state === "queued" || job.state === "running") && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, opts.pollMs ?? 1_000));
+    job = await getOutreachJobStatus(client, job_id);
+  }
+  const who = new Map(input.students.map((s) => [s.student_id, s]));
+  const drafts = job.state === "queued" || job.state === "running" ? [] : await getOutreachDrafts(client, job_id);
+  return real({
+    job_id,
+    mode: input.mode,
+    engagement_group_id: input.groupId,
+    group_name: input.groupName,
+    status: input.status,
+    program_year: input.programYear,
+    started_by: input.startedBy,
+    started_at: job.started_at ?? job.created_at,
+    drafts: drafts.map((d) => toDraft(d, who)),
+  });
+}
+
+/** PATCH /outreach/drafts/{id}: edit subject/body, or approve. Returns the draft's new state. */
+export async function editOutreachDraft(
+  client: CrsClient,
+  draftId: string,
+  change: { subject?: string; body?: string; approve?: boolean },
+): Promise<{ draft_id: string; status: string }> {
+  return client.outreach("PATCH", `outreach/drafts/${encodeURIComponent(draftId)}`, { body: change });
+}
+
+/** POST /outreach/jobs/{id}/approve-all. */
+export async function approveAllOutreachDrafts(
+  client: CrsClient,
+  jobId: string,
+): Promise<{ job_id: string; approved: number; review: CrsReviewCounts }> {
+  return client.outreach("POST", `outreach/jobs/${encodeURIComponent(jobId)}/approve-all`);
+}
+
+/**
+ * POST /outreach/drafts/{id}/retry: make a failed message again. With `jobId`, the draft is read back
+ * (GET /outreach/jobs/{id}/drafts) so the screen can show the new text.
+ */
+export async function retryOutreachDraft(
+  client: CrsClient,
+  draftId: string,
+  jobId?: string,
+): Promise<{ draft_id: string; status: string; subject?: string | null; body?: string | null; error?: string | null }> {
+  const r = await client.outreach<{ draft_id: string; status: string }>(
+    "POST",
+    `outreach/drafts/${encodeURIComponent(draftId)}/retry`,
+  );
+  if (!jobId) return r;
+  const d = (await getOutreachDrafts(client, jobId)).find((x) => x.draft_id === draftId);
+  return d ? { draft_id: draftId, status: d.status, subject: d.subject, body: d.body, error: d.error } : r;
+}
+
+/** POST /outreach/broadcast-preview: a broadcast's text with one student's merge fields filled in. */
+export async function previewBroadcast(
+  client: CrsClient,
+  input: { schoolId?: string | null; studentId: string; subject: string; body: string; senderName?: string | null },
+): Promise<{ student_id: string; subject: string; body: string }> {
+  return client.outreach("POST", "outreach/broadcast-preview", {
+    body: {
+      ...(input.schoolId ? { school_id: input.schoolId } : {}),
+      student_id: input.studentId,
+      subject: input.subject,
+      body: input.body,
+      ...(input.senderName ? { sender_name: input.senderName } : {}),
+    },
+  });
+}
+
+/**
+ * GET /outreach/jobs/{id}/export: the approved messages as CSV, marked exported. `again` re-downloads what was
+ * exported, unchanged, recording nothing.
+ */
+export async function exportOutreachCsv(client: CrsClient, jobId: string, opts: { again?: boolean } = {}): Promise<string> {
+  return client.outreach<string>("GET", `outreach/jobs/${encodeURIComponent(jobId)}/export`, {
+    query: opts.again ? { again: "true" } : undefined,
+    text: true,
+  });
+}
+
+/** Fixture: sample drafts for real students. Nothing is stored. */
+function sampleOutreachJob(
   input: {
     mode: "broadcast" | "personalized";
     groupId: string;
@@ -230,7 +521,7 @@ export async function startOutreachJob(
     body?: string;
   },
   now: Date = new Date(),
-): Promise<Sample<CrsOutreachJobDraft>> {
+): Sample<CrsOutreachJobDraft> {
   const jobId = `sample-${now.getTime().toString(36)}`;
   const drafts: CrsOutreachDraft[] = input.students.map((s, i) => {
     const r = rng(`draft:${jobId}:${s.student_id}`);
@@ -272,55 +563,96 @@ export async function startOutreachJob(
   });
 }
 
-/** The active configuration beyond statuses and groups: thresholds, grid, version history. */
-export async function getActiveConfig(_client: CrsClient): Promise<Sample<CrsActiveConfig>> {
-  return sample({
+// ---------------------------------------------------------------------------------------------------
+// Settings (real: rpc/config_active, v_config_versions, rpc/config_preview_summary; staff only)
+// ---------------------------------------------------------------------------------------------------
+
+function referenceConfig(): CrsActiveConfig {
+  return {
     version: REFERENCE_CONFIG_VERSION,
     thresholds: REFERENCE_THRESHOLDS,
     grid: REFERENCE_GRID,
-    history: [
-      { version: REFERENCE_CONFIG_VERSION, summary: "Reference package", saved_by: "System", saved_at: "2026-12-17T00:00:00Z", live: true },
-    ],
+    history: [{ version: REFERENCE_CONFIG_VERSION, summary: "Reference package", saved_by: "System", saved_at: "2026-12-17T00:00:00Z", live: true }],
+  };
+}
+
+/** The live configuration and its versions. Sample (the reference package) only if CRS returns none. */
+export async function getActiveConfig(client: CrsClient): Promise<Sample<CrsActiveConfig>> {
+  const [active, versions] = await Promise.all([getConfigActive(client), listConfigVersions(client)]);
+  if (!active) return sample(referenceConfig());
+  const cfg = active.config as { thresholds?: Partial<CrsThresholds>; grid?: { rows?: CrsGridRow[] } };
+  return real({
+    version: active.version,
+    thresholds: {
+      foundation: cfg.thresholds?.foundation ?? REFERENCE_THRESHOLDS.foundation,
+      momentum: cfg.thresholds?.momentum ?? REFERENCE_THRESHOLDS.momentum,
+    },
+    grid: cfg.grid?.rows ?? [],
+    history: versions.map((v) => ({
+      version: v.version,
+      summary: null,
+      saved_by: v.created_by ?? "Unknown",
+      saved_at: v.published_at ?? v.created_at,
+      live: Boolean(v.live),
+    })),
   });
 }
 
-/** "Who would change" for an unsaved settings edit, per school. Nothing is saved. */
+/**
+ * Who an edit to the thresholds would move, per school (rpc/config_preview_summary). The candidate is the live
+ * configuration with the edited thresholds. Nothing is saved.
+ */
 export async function previewConfigChange(
-  _client: CrsClient,
-  schools: Pick<CrsSchoolRow, "school_id" | "name" | "scored_students">[],
-  editKey: string,
+  client: CrsClient,
+  thresholds: CrsThresholds,
 ): Promise<Sample<CrsConfigPreviewRow[]>> {
-  return sample(
-    schools.map((s) => {
-      const r = rng(`preview:${editKey}:${s.school_id}`);
-      const n = Math.max(0, Number(s.scored_students) || 0);
-      return {
-        school_id: s.school_id,
-        school_name: s.name ?? "Unnamed school",
-        status_up: Math.floor(r() * (n / 20 + 1)),
-        status_down: Math.floor(r() * (n / 15 + 1)),
-        group_only: Math.floor(r() * (n / 15 + 1)),
-      };
-    }),
+  const active = await getConfigActive(client);
+  if (!active) {
+    // Not staff, or no configuration: nothing to preview against.
+    const schools = await listSchools(client);
+    return sample(
+      schools.map((s) => ({ school_id: s.school_id, school_name: s.name ?? "Unnamed school", status_up: 0, status_down: 0, group_only: 0, no_row: 0 })),
+    );
+  }
+  const candidate = {
+    ...active.config,
+    thresholds: { ...((active.config as { thresholds?: object }).thresholds ?? {}), foundation: thresholds.foundation, momentum: thresholds.momentum },
+  };
+  const rows = await previewConfigSummary(client, candidate);
+  return real(
+    rows.map((r) => ({
+      school_id: r.school_id,
+      school_name: r.school_name ?? "Name not synced yet",
+      status_up: num(r.moved_up),
+      status_down: num(r.moved_down),
+      group_only: num(r.group_only),
+      no_row: num(r.no_row),
+    })),
   );
 }
 
-/** A school's term calendar (CRS starts each school year on the Fall term start; 15 Aug if unset). */
-export async function getSchoolCalendar(
-  _client: CrsClient,
-  _schoolId: string,
-  today: Date = new Date(),
-): Promise<Sample<CrsSchoolCalendar>> {
-  const y = today.getUTCMonth() >= 7 ? today.getUTCFullYear() : today.getUTCFullYear() - 1;
-  const sy = (a: number) => `${a}–${String(a + 1).slice(2)}`;
-  return sample({
-    terms: [
-      { term_id: "t1", school_year: sy(y + 1), name: `Fall ${y + 1}`, starts: null, ends: null, starts_crs_year: true },
-      { term_id: "t2", school_year: sy(y), name: `Spring ${y + 1}`, starts: `${y + 1}-01-12`, ends: `${y + 1}-05-08`, starts_crs_year: false },
-      { term_id: "t3", school_year: sy(y), name: `Fall ${y}`, starts: `${y}-08-24`, ends: `${y}-12-11`, starts_crs_year: true },
-      { term_id: "t4", school_year: sy(y - 1), name: `Spring ${y}`, starts: `${y}-01-13`, ends: `${y}-05-09`, starts_crs_year: false },
-      { term_id: "t5", school_year: sy(y - 1), name: `Fall ${y - 1}`, starts: `${y - 1}-08-25`, ends: `${y - 1}-12-12`, starts_crs_year: true },
-    ],
+// ---------------------------------------------------------------------------------------------------
+// Calendar (real: v_school_terms, v_schools.school_year_start). Terms are edited on the platform, not in CRS.
+// ---------------------------------------------------------------------------------------------------
+
+export async function getSchoolCalendar(client: CrsClient, schoolId: string): Promise<Sample<CrsSchoolCalendar>> {
+  const [terms, schools] = await Promise.all([getSchoolTerms(client, schoolId), listSchools(client)]);
+  const school = schools.find((s) => s.school_id === schoolId);
+  const sy = (y: number | null) => (y == null ? "—" : `${y}–${String(y + 1).slice(2)}`);
+  const rows: CrsCalendarTerm[] = terms.map((t, i) => ({
+    term_id: t.term_id ?? `term-${i}`,
+    school_year: sy(t.crs_year),
+    name: t.name ?? "Unnamed term",
+    starts: t.starts,
+    ends: t.ends,
+    starts_crs_year: Boolean(t.starts_crs_year),
+    is_active: t.is_active,
+  }));
+  const synced = terms.map((t) => t.synced_at).filter((x): x is string => Boolean(x)).sort().pop() ?? null;
+  return real({
+    terms: rows,
+    current_year_start: school?.school_year_start ?? null,
+    synced_at: synced,
     last_changed: null,
   });
 }

@@ -59,6 +59,8 @@ export interface CrsClientOptions {
   signInUrl: string | undefined;
   /** The hub passes process.env.CRS_API_URL. */
   apiUrl: string | undefined;
+  /** The hub passes process.env.CRS_OUTREACH_URL. Unset: the outreach API is off (QA) and the adapter uses fixtures. */
+  outreachUrl?: string | undefined;
   fetch?: typeof fetch;
   /** Milliseconds since the epoch; injectable for tests. */
   now?: () => number;
@@ -73,6 +75,15 @@ export interface CrsClient {
   get<T>(path: string, query?: CrsQuery): Promise<T[]>;
   /** As `get`, plus the total row count (Prefer: count=exact). */
   getPage<T>(path: string, query?: CrsQuery): Promise<CrsPage<T>>;
+  /** POST a JSON body to a PostgREST rpc (e.g. `rpc/config_preview_summary`). */
+  post<T>(path: string, body: unknown): Promise<T[]>;
+  /** True when CRS_OUTREACH_URL is set (the outreach API is on for this deployment). */
+  readonly outreachOn: boolean;
+  /**
+   * Call the outreach API with the CRS token. JSON in and out; `text` for the CSV export. A 4xx/5xx raises
+   * CrsError (`unavailable`, with the status) except 401 (re-sign-in once) and 403 (`not_available`).
+   */
+  outreach<T>(method: "GET" | "POST" | "PATCH", path: string, opts?: { body?: unknown; query?: CrsQuery; text?: boolean }): Promise<T>;
 }
 
 /** Refresh when the token has less than this left (hub-integration.md section 3). */
@@ -128,6 +139,7 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
   const timeoutMs = opts.timeoutMs ?? 15_000;
   const signInUrl = opts.signInUrl ?? "";
   const apiUrl = (opts.apiUrl ?? "").replace(/\/+$/, "");
+  const outreachUrl = (opts.outreachUrl ?? "").replace(/\/+$/, "");
 
   function assertConfigured(): void {
     if (!signInUrl || !apiUrl) {
@@ -198,21 +210,29 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
     return p;
   }
 
-  async function read(path: string, query: CrsQuery | undefined, count: boolean): Promise<Response> {
-    const url = `${apiUrl}/${path.replace(/^\/+/, "")}${buildQuery(query)}`;
+  async function read(
+    path: string,
+    query: CrsQuery | undefined,
+    count: boolean,
+    init: { method?: string; body?: unknown; base?: string; accept?: string } = {},
+  ): Promise<Response> {
+    const url = `${init.base ?? apiUrl}/${path.replace(/^\/+/, "")}${buildQuery(query)}`;
     const attempt = async (s: CachedSession): Promise<Response> => {
       try {
         return await doFetch(url, {
+          method: init.method ?? "GET",
           headers: {
             Authorization: `Bearer ${s.token}`,
-            Accept: "application/json",
+            Accept: init.accept ?? "application/json",
+            ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
             ...(count ? { Prefer: "count=exact" } : {}),
           },
+          ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
           cache: "no-store",
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch {
-        throw new CrsError("unavailable", `CRS read could not be reached (${path})`);
+        throw new CrsError("unavailable", `CRS could not be reached (${path})`);
       }
     };
     let res = await attempt(await getSession());
@@ -236,6 +256,21 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
       const res = await read(path, query, true);
       const rows = (await res.json()) as T[];
       return { rows, total: parseContentRangeTotal(res.headers.get("content-range"), rows.length) };
+    },
+    async post<T>(path: string, body: unknown) {
+      const res = await read(path, undefined, false, { method: "POST", body });
+      return (await res.json()) as T[];
+    },
+    outreachOn: Boolean(outreachUrl),
+    async outreach<T>(method: "GET" | "POST" | "PATCH", path: string, o: { body?: unknown; query?: CrsQuery; text?: boolean } = {}) {
+      if (!outreachUrl) throw new CrsError("not_configured", "CRS_OUTREACH_URL is not set");
+      const res = await read(path, o.query, false, {
+        method,
+        body: o.body,
+        base: outreachUrl,
+        accept: o.text ? "text/csv" : "application/json",
+      });
+      return (o.text ? await res.text() : await res.json()) as T;
     },
   };
 }

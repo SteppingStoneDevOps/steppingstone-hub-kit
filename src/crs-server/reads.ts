@@ -4,6 +4,21 @@
  */
 import { sanitizeSearch, isoDate } from "../crs/derive";
 import type {
+  CrsActivityByAreaRow,
+  CrsActivityRow,
+  CrsActivitySummaryRow,
+  CrsConfigActiveRow,
+  CrsConfigPreviewSummaryRow,
+  CrsConfigVersionRow,
+  CrsMovementSummaryRow,
+  CrsOutreachEffectRow,
+  CrsOutreachEffectSummaryRow,
+  CrsOutreachOpenJobRow,
+  CrsSchoolActivityRow,
+  CrsSchoolAreaRow,
+  CrsSchoolFoundationRow,
+  CrsSchoolTermRow,
+  CrsStudentFoundationRow,
   CrsConnectionCheck,
   CrsGroupCountRow,
   CrsGroupRow,
@@ -219,4 +234,104 @@ export async function checkConnection(c: CrsClient): Promise<CrsConnectionCheck>
     resultRows: results.total,
     schoolsVisible: schools.length,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Reads CRS added on 18 Dec (db/schema 140-190)
+// ---------------------------------------------------------------------------------------------------
+
+/** One student's counted actions, newest first. */
+export async function getStudentActivityRows(c: CrsClient, studentId: string, limit = 20): Promise<CrsActivityRow[]> {
+  return c.get<CrsActivityRow>("v_student_activity", {
+    student_id: `eq.${studentId}`,
+    order: "occurred_at.desc",
+    limit,
+  });
+}
+
+export async function getStudentActivityByArea(c: CrsClient, studentId: string): Promise<CrsActivityByAreaRow[]> {
+  return c.get<CrsActivityByAreaRow>("v_student_activity_by_area", {
+    student_id: `eq.${studentId}`,
+    order: "actions_30d.desc",
+  });
+}
+
+export async function getStudentActivitySummary(c: CrsClient, studentId: string): Promise<CrsActivitySummaryRow | null> {
+  const rows = await c.get<CrsActivitySummaryRow>("v_student_activity_summary", { student_id: `eq.${studentId}`, limit: 1 });
+  return rows[0] ?? null;
+}
+
+export async function getStudentFoundation(c: CrsClient, studentId: string): Promise<CrsStudentFoundationRow[]> {
+  return c.get<CrsStudentFoundationRow>("v_student_foundation", {
+    student_id: `eq.${studentId}`,
+    order: "sort_order.asc.nullslast,label.asc",
+  });
+}
+
+/** Moved up / down a status between two dates, per school and year. */
+export async function getMovementSummary(
+  c: CrsClient,
+  from: Date | string,
+  to: Date | string = new Date(),
+  f: { schoolId?: string; programYear?: number } = {},
+): Promise<CrsMovementSummaryRow[]> {
+  return c.get<CrsMovementSummaryRow>("rpc/movement_summary", {
+    from_at: at(from),
+    to_at: at(to),
+    school_id: eq(f.schoolId),
+    program_year: eq(f.programYear),
+  });
+}
+
+export async function getOutreachEffects(c: CrsClient, jobIds: string[]): Promise<CrsOutreachEffectRow[]> {
+  if (!jobIds.length) return [];
+  const out: CrsOutreachEffectRow[] = [];
+  for (let i = 0; i < jobIds.length; i += 100) {
+    out.push(...(await c.get<CrsOutreachEffectRow>("v_outreach_effect", { job_id: `in.(${jobIds.slice(i, i + 100).join(",")})` })));
+  }
+  return out;
+}
+
+export async function getOutreachEffectSummary(
+  c: CrsClient,
+  from: Date | string,
+  f: { schoolId?: string } = {},
+): Promise<CrsOutreachEffectSummaryRow[]> {
+  return c.get<CrsOutreachEffectSummaryRow>("rpc/outreach_effect_summary", { from_at: at(from), school_id: eq(f.schoolId) });
+}
+
+export async function listOpenOutreachJobs(c: CrsClient, f: { schoolId?: string } = {}): Promise<CrsOutreachOpenJobRow[]> {
+  return c.get<CrsOutreachOpenJobRow>("v_outreach_jobs_open", { school_id: eq(f.schoolId), order: "created_at.desc", limit: 50 });
+}
+
+/** Every visible school's row; filter to one with schoolId. */
+export async function getSchoolActivity(c: CrsClient, f: { schoolId?: string } = {}): Promise<CrsSchoolActivityRow[]> {
+  return c.get<CrsSchoolActivityRow>("v_school_activity", { school_id: eq(f.schoolId) });
+}
+
+export async function getSchoolActivityByArea(c: CrsClient, f: { schoolId?: string } = {}): Promise<CrsSchoolAreaRow[]> {
+  return c.get<CrsSchoolAreaRow>("v_school_activity_by_area", { school_id: eq(f.schoolId) });
+}
+
+export async function getSchoolFoundation(c: CrsClient, f: { schoolId?: string } = {}): Promise<CrsSchoolFoundationRow[]> {
+  return c.get<CrsSchoolFoundationRow>("v_school_foundation", { school_id: eq(f.schoolId) });
+}
+
+export async function getSchoolTerms(c: CrsClient, schoolId: string): Promise<CrsSchoolTermRow[]> {
+  return c.get<CrsSchoolTermRow>("v_school_terms", { school_id: `eq.${schoolId}`, order: "starts.desc" });
+}
+
+/** The live scoring configuration (staff only: empty for anyone else). */
+export async function getConfigActive(c: CrsClient): Promise<CrsConfigActiveRow | null> {
+  const rows = await c.get<CrsConfigActiveRow>("rpc/config_active", {});
+  return rows[0] ?? null;
+}
+
+export async function listConfigVersions(c: CrsClient): Promise<CrsConfigVersionRow[]> {
+  return c.get<CrsConfigVersionRow>("v_config_versions", { order: "created_at.desc", limit: 50 });
+}
+
+/** Per school: who a candidate configuration would move. Stores nothing. Staff only. */
+export async function previewConfigSummary(c: CrsClient, candidate: unknown): Promise<CrsConfigPreviewSummaryRow[]> {
+  return c.post<CrsConfigPreviewSummaryRow>("rpc/config_preview_summary", { candidate });
 }

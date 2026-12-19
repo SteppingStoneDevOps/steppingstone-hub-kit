@@ -62,6 +62,8 @@ function student(over: Partial<CrsResultRow> = {}): CrsResultRow {
     last_name: "Chen",
     email: "avery.chen@sample.edu",
     school_name: "Sample University",
+    last_active_at: "2026-12-14T10:00:00Z",
+    last_activity_label: "Applied to a job",
     ...over,
   };
 }
@@ -81,6 +83,8 @@ const UNKNOWN = student({
   first_name: null,
   last_name: null,
   email: null,
+  last_active_at: null,
+  last_activity_label: null,
 });
 
 const GROUPS: CrsGroupRow[] = [
@@ -130,6 +134,10 @@ describe("StudentListView", () => {
     expect(screen.getByText("Outcome related outreach + referral to Career Services")).toBeTruthy();
     expect(screen.getByText("None yet")).toBeTruthy();
     expect(screen.getByText("Your next step toward a summer internship")).toBeTruthy();
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers.indexOf("Last activity")).toBe(headers.indexOf("Outcome status") + 1);
+    const last = screen.getByTestId("last-activity-s1");
+    expect(last.textContent).toBe("Applied to a job14 Dec");
 
     expect(screen.getByRole("link", { name: /Export CSV/ }).getAttribute("href")).toBe(
       "/advisor/crs/students/csv?year=3&status=At+Risk&group=g-rtc",
@@ -175,6 +183,7 @@ describe("StudentListView", () => {
     expect(within(row).getByText("Year unknown")).toBeTruthy();
     expect(within(row).getByText("No status")).toBeTruthy();
     expect(within(row).getByText("Never")).toBeTruthy();
+    expect(within(screen.getByTestId("last-activity-s2")).getByText("None yet")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();
   });
@@ -255,6 +264,8 @@ const MESSAGES: CrsOutreachMessageRow[] = [
     actor_name: "Dana Whitfield",
     body: "Hi Avery,\nA few pieces are left.",
     draft_id: "d1",
+    edited: false,
+    approved_at: null,
   },
 ];
 
@@ -315,6 +326,46 @@ describe("StudentDetailView", () => {
     expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();
   });
 
+  it("puts Last active first, with the applications line, last outreach and piece dates", () => {
+    detail({
+      activity: {
+        sample: false,
+        data: { ...ACTIVITY.data, applicationsThisYear: 3, advancedThisYear: 1 },
+      },
+      pieces: {
+        sample: false,
+        data: [
+          { id: "resume", label: "Résumé", done: true, since: "2026-09-03T00:00:00Z" },
+          { id: "phone", label: "Phone", done: false, since: null },
+        ],
+      },
+    });
+    const pulse = screen.getByRole("heading", { name: "At a glance" }).closest("section")!;
+    const tiles = within(pulse).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(tiles[0]).toBe("Last active");
+    expect(within(pulse).getByText("14 Dec 2026")).toBeTruthy();
+    expect(within(pulse).getByText("Applied to a job")).toBeTruthy();
+    expect(within(pulse).getByText("3 applications this school year, 1 advanced · resets each Fall")).toBeTruthy();
+    expect(screen.getByTestId("last-outreach").textContent).toBe("Last outreach: 10 Dec 2026");
+    expect(screen.getByText(/^since 3 Sept?$/)).toBeTruthy();
+    expect(screen.queryByText("Sample data")).toBeNull();
+  });
+
+  it("says No activity yet, and leaves out the applications line when CRS has none", () => {
+    detail({ student: student({ last_active_at: null, last_activity_label: null, latest_outreach_at: null }) });
+    expect(screen.getByText("No activity yet")).toBeTruthy();
+    expect(screen.getByText("Resets each Fall")).toBeTruthy();
+    expect(screen.queryByText(/applications this school year/)).toBeNull();
+    expect(screen.getByTestId("last-outreach").textContent).toBe("Last outreach: never");
+  });
+
+  it("uses the school's CRS year start for progress when given", () => {
+    detail({ yearStart: "2026-09-15" });
+    const list = screen.getByRole("list", { name: "Changes and messages this school year" });
+    // 1 Sep is before a 15 Sep year start: left out.
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  });
+
   it("labels the sample sections and only those", () => {
     detail();
     for (const name of ["Actions, last 30 days", "Foundation pieces", "Recent activity"]) {
@@ -322,7 +373,7 @@ describe("StudentDetailView", () => {
         expect(within(h).getByText("Sample data")).toBeTruthy();
       }
     }
-    for (const name of ["Outcome this school year", "Last outreach", "Progress this school year", "Outreach history"]) {
+    for (const name of ["Last active", "Outcome this school year", "Progress this school year", "Outreach history"]) {
       for (const h of screen.getAllByRole("heading", { name: new RegExp(`^${name}`) })) {
         expect(within(h).queryByText("Sample data")).toBeNull();
       }

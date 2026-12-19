@@ -31,9 +31,12 @@ export interface CrsSinceOption {
   since: string;
 }
 
-/** The picker's three periods: start of the school year (with its date), last 30 and last 90 days. */
-export function crsSinceOptions(today: Date = new Date()): CrsSinceOption[] {
-  const start = isoDate(schoolYearStart(today));
+/**
+ * The picker's three periods: start of the school year (with its date), last 30 and last 90 days. `yearStart` is
+ * the school's CRS year start (v_schools.school_year_start, ISO date); without it, 15 August (schoolYearStart).
+ */
+export function crsSinceOptions(today: Date = new Date(), yearStart?: string | null): CrsSinceOption[] {
+  const start = yearStart ? yearStart.slice(0, 10) : isoDate(schoolYearStart(today));
   return [
     { label: `Start of the school year (${formatDate(start, { short: true })})`, since: start },
     { label: "Last 30 days", since: isoDate(daysAgo(30, today)) },
@@ -365,7 +368,7 @@ function OutreachSince({
                 <th scope="col" className="bg-panel-2 px-3 py-2 font-medium">Students reached</th>
                 <th scope="col" className="bg-panel-2 px-3 py-2 font-medium">
                   <span className="inline-flex flex-wrap items-center gap-1.5">
-                    Moved up since <SampleDataNote />
+                    Moved up since {effect.sample ? <SampleDataNote /> : null}
                   </span>
                 </th>
               </tr>

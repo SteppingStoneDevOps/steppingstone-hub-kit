@@ -98,6 +98,10 @@ function job(id: string, created: string, group: string | null, students: number
     delivery_failed: 0,
     exported_by: null,
     last_at: created,
+    started_at: created,
+    first_exported_at: created,
+    approved: null,
+    edited: null,
   };
 }
 const JOBS = [
@@ -121,6 +125,34 @@ describe("OverviewView", () => {
   it("builds the period options from the school-year start", () => {
     expect(options.map((o) => o.since)).toEqual(["2026-08-15", "2026-11-18", "2026-09-19"]);
     expect(options[0].label).toBe("Start of the school year (15 Aug)");
+  });
+
+  it("uses the school's own CRS year start when given", () => {
+    const own = crsSinceOptions(TODAY, "2026-08-24");
+    expect(own[0]).toEqual({ label: "Start of the school year (24 Aug)", since: "2026-08-24" });
+    expect(own.slice(1).map((o) => o.since)).toEqual(["2026-11-18", "2026-09-19"]);
+    expect(crsSinceOptions(TODAY, null)[0].since).toBe("2026-08-15");
+  });
+
+  it("labels the outreach effect only when it is sample", () => {
+    render(
+      <OverviewView
+        base={base}
+        schoolName="Sample University"
+        lastRun={null}
+        mix={MIX}
+        years={YEARS}
+        since={since}
+        sinceOptions={options}
+        movement={MOVEMENT}
+        thenMix={THEN_MIX}
+        nowMix={MIX}
+        outreachJobs={JOBS}
+        outreachEffect={{ ...EFFECT, sample: false }}
+      />,
+    );
+    expect(screen.getByText("15 of 36")).toBeTruthy();
+    expect(screen.queryByText("Sample data")).toBeNull();
   });
 
   it("renders tiles, year unknown, progress, outreach and years", async () => {
@@ -281,76 +313,116 @@ describe("SchoolTabs", () => {
 });
 
 describe("InsightsView", () => {
-  const insights: Sample<CrsSchoolInsights> = {
-    sample: true,
-    data: {
-      imported: 286,
-      signedIn: 278,
-      active30: 201,
-      active30AllSchoolsPct: 61,
-      notStarted: 8,
-      movedUpAfterOutreach: { reached: 51, movedUp: 23, notReachedPct: 21 },
-      effortByArea: [
-        { area: "Jobs", schoolPct: 34, allPct: 29 },
-        { area: "Portfolio", schoolPct: 18, allPct: 22 },
-      ],
-      foundationPieces: [
-        { label: "Onboarding", pct: 97 },
-        { label: "Phone", pct: 24 },
-      ],
-    },
+  const data: CrsSchoolInsights = {
+    scored: 286,
+    imported: null,
+    signedIn: null,
+    active30: 143,
+    active30AllSchoolsPct: 61,
+    notStarted: 8,
+    movedUpAfterOutreach: { reached: 51, movedUp: 23, notReachedPct: 21 },
+    effortByArea: [
+      { area: "Jobs", schoolPct: 34, allPct: 29 },
+      { area: "Portfolio", schoolPct: 18, allPct: 22 },
+    ],
+    foundationPieces: [
+      { label: "Onboarding", pct: 97 },
+      { label: "Phone", pct: 24 },
+    ],
   };
-
-  it("renders the real comparison and labelled sample blocks", async () => {
+  const page = (insights: Sample<CrsSchoolInsights>) =>
     render(
       <>
         <h1>Sample University</h1>
         <InsightsView schoolName="Sample University" mix={MIX} allSchools={THEN_MIX} insights={insights} />
       </>,
     );
+
+  it("renders real insights without sample labels", async () => {
+    page({ sample: false, data });
     expect(screen.getByText("SteppingStone staff only")).toBeTruthy();
-    expect(screen.getAllByText("97%")).toHaveLength(2);
-    expect(screen.getByText("278 of 286 imported")).toBeTruthy();
+    expect(screen.getByText("Scored students")).toBeTruthy();
+    expect(screen.getByText("286")).toBeTruthy();
+    expect(screen.getByText("Signed-in and imported counts need the platform's import data.")).toBeTruthy();
+    expect(screen.queryByText("Signed in")).toBeNull();
+    // 143 of 286 scored = 50%.
+    expect(screen.getByText("50%")).toBeTruthy();
+    expect(screen.getByText("143 students · all schools 61%")).toBeTruthy();
     expect(screen.getByText("23 of 51 · not reached: 21%")).toBeTruthy();
-    // School 52/29/19 vs all 30/40/30.
+    expect(screen.getAllByText("97%")).toHaveLength(1);
     expect(
       screen.getByText(/Sample University is 22 points ahead on On Track and 13 points lower on High Priority\./),
     ).toBeTruthy();
+    expect(screen.queryByText("Sample data")).toBeNull();
+    await expectClean();
+  });
+
+  it("labels sample data", () => {
+    page({ sample: true, data });
     expect(screen.getAllByText("Sample data")).toHaveLength(3);
-    expect(screen.getByText("Phone")).toBeTruthy();
+  });
+
+  it("handles no outreach and empty lists", async () => {
+    page({
+      sample: false,
+      data: { ...data, movedUpAfterOutreach: { reached: 0, movedUp: 0, notReachedPct: 0 }, effortByArea: [], foundationPieces: [] },
+    });
+    expect(screen.getByText("No outreach yet")).toBeTruthy();
+    expect(screen.getByText("No counted activity in the last 30 days yet.")).toBeTruthy();
+    expect(screen.getByText("No Foundation pieces counted for this school yet.")).toBeTruthy();
+    expect(screen.queryByText("Phone")).toBeNull();
     await expectClean();
   });
 });
 
 describe("CalendarView", () => {
   const calendar: Sample<CrsSchoolCalendar> = {
-    sample: true,
+    sample: false,
     data: {
       terms: [
-        { term_id: "t1", school_year: "2027–28", name: "Fall 2027", starts: null, ends: null, starts_crs_year: true },
-        { term_id: "t2", school_year: "2026–27", name: "Spring 2027", starts: "2027-01-12", ends: "2027-05-08", starts_crs_year: false },
-        { term_id: "t3", school_year: "2026–27", name: "Fall 2026", starts: "2026-08-24", ends: "2026-12-11", starts_crs_year: true },
+        { term_id: "t2", school_year: "2026–27", name: "Spring 2027", starts: "2027-01-12", ends: "2027-05-08", starts_crs_year: false, is_active: false },
+        { term_id: "t3", school_year: "2026–27", name: "Fall 2026", starts: "2026-08-24", ends: "2026-12-11", starts_crs_year: true, is_active: true },
       ],
-      last_changed: { by: "Dana Whitfield", where: "Advisor Hub", at: "2026-07-02T10:00:00Z" },
+      current_year_start: "2026-08-24",
+      synced_at: "2026-12-17T03:00:00Z",
+      last_changed: null,
     },
   };
-
-  it("renders terms read only with sample label", async () => {
+  const page = (c: Sample<CrsSchoolCalendar>) =>
     render(
       <>
         <h1>Sample University</h1>
-        <CalendarView calendar={calendar} />
+        <CalendarView calendar={c} />
       </>,
     );
-    expect(screen.getByText("Sample data")).toBeTruthy();
-    expect(screen.getByText("Not set: CRS will use 15 Aug 2027")).toBeTruthy();
-    expect(screen.getByText("Starts the CRS year")).toBeTruthy();
+
+  it("renders the platform's terms read only, no sample label", async () => {
+    page(calendar);
+    expect(screen.queryByText("Sample data")).toBeNull();
+    expect(screen.getByText(/Terms come from the platform and are edited there\./)).toBeTruthy();
+    expect(screen.getByText(/Current CRS year started 24 Aug 2026\./)).toBeTruthy();
+    expect(screen.getByText(/Last synced 17 Dec 2026\./)).toBeTruthy();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "School year",
+      "Term",
+      "Starts",
+      "Ends",
+      "Notes",
+    ]);
+    const fall = screen.getByRole("row", { name: /Fall 2026/ });
+    expect(within(fall).getByText("Starts the CRS year · Active")).toBeTruthy();
     expect(screen.getByText("24 Aug 2026")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "Add a term" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/Saving waits for CRS/)).toBeTruthy();
-    expect(screen.getByText("Last changed by Dana Whitfield in the Advisor Hub, 2 Jul 2026.")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    await expectClean();
+  });
+
+  it("says when the platform hasn't sent terms, and labels sample data", async () => {
+    page({ sample: true, data: { terms: [], current_year_start: null, synced_at: null, last_changed: null } });
+    expect(screen.getByText("The platform hasn't sent this school's terms yet.")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText(/Current CRS year started/)).toBeNull();
+    expect(screen.getByText("Sample data")).toBeTruthy();
     await expectClean();
   });
 });

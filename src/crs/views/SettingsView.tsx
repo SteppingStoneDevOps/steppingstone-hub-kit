@@ -4,9 +4,10 @@
  * CRS settings, Admin Hub, SteppingStone staff (designs: SignalSettings.dc.html (7) and
  * GroupsOutreach.dc.html (8)). One page, two sections.
  *
- * Readiness is SAMPLE (getActiveConfig, previewConfigChange): thresholds can be changed here to
- * preview who would change status, but nothing is saved; Save and Roll back wait for CRS to serve
- * settings. Groups & outreach is REAL (v_engagement_groups, v_statuses), view only.
+ * Readiness is REAL (getActiveConfig, previewConfigChange: rpc/config_active, v_config_versions,
+ * rpc/config_preview_summary); it falls back to the labelled reference package only if CRS returns no
+ * configuration. Thresholds can be changed here to preview who would change status, but nothing is saved:
+ * saving from the Admin Hub isn't built in CRS yet. Groups & outreach is REAL, view only.
  *
  * Left out: the signals editor (deferred), prompt editing, the model card, "Add a group".
  */
@@ -83,6 +84,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
   const [thresholds, setThresholds] = useState<CrsThresholds>(cfg.thresholds);
   const [year, setYear] = useState(1);
   const [rows, setRows] = useState<CrsConfigPreviewRow[] | null>(null);
+  const [rowsSample, setRowsSample] = useState(false);
   const [pending, setPending] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -93,6 +95,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
     return n;
   }, [thresholds, cfg.thresholds]);
   const invalid = thresholdError(thresholds);
+  const showNoRow = Boolean(rows?.some((r) => r.no_row > 0));
   const gridRows = cfg.grid.filter((r) => r.year === year).sort((a, b) => a.combination - b.combination);
   const sortedGroups = [...groups].sort((a, b) => a.sort_order - b.sort_order);
   const statusList = (statuses.length ? statuses : DEFAULT_STATUSES).slice().sort((a, b) => a.sort_order - b.sort_order);
@@ -110,6 +113,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
     try {
       const res = await preview(thresholds);
       setRows(res.data);
+      setRowsSample(res.sample);
     } catch {
       setPreviewError("The preview couldn't be run. Try again.");
     } finally {
@@ -121,12 +125,12 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-6">
       <h1 className="font-display text-2xl font-bold text-fg">CRS settings</h1>
 
-      {/* ------------------------------------------------------------------ Readiness (sample) */}
+      {/* ------------------------------------------------------------------ Readiness */}
       <section aria-labelledby="crs-settings-readiness" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="crs-settings-readiness" className="flex items-center gap-2 font-display text-xl font-bold text-fg">
-              Readiness settings <SampleDataNote />
+              Readiness settings {config.sample ? <SampleDataNote /> : null}
             </h2>
             <p className="mt-0.5 text-sm text-muted">
               One configuration for every school. Saving makes a new version and re-scores every student.
@@ -143,7 +147,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
             <b className="text-fg">
               {changes} unsaved {changes === 1 ? "change" : "changes"}
             </b>
-            <span className="text-muted"> · Saving waits for CRS to serve settings.</span>
+            <span className="text-muted"> · Saving from the Admin Hub isn&apos;t built yet in CRS.</span>
           </div>
           <div className="flex gap-2">
             <Button
@@ -161,7 +165,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
             </Button>
           </div>
           <p id="crs-save-note" className="w-full text-xs text-faint">
-            Save and Roll back are off: saving waits for CRS to serve settings.
+            Saving from the Admin Hub isn&apos;t built yet in CRS.
           </p>
         </Card>
 
@@ -225,7 +229,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
 
           <Card>
             <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-fg">
-              Preview: who changes <SampleDataNote />
+              Preview: who changes {rows && rowsSample ? <SampleDataNote /> : null}
             </h3>
             <p className="mb-3 mt-0.5 text-xs text-muted">
               Your unsaved changes, run against today&apos;s students. Nothing is saved.
@@ -251,6 +255,11 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
                         <th scope="col" className={TH}>Status up</th>
                         <th scope="col" className={TH}>Status down</th>
                         <th scope="col" className={TH}>Group only</th>
+                        {showNoRow ? (
+                          <th scope="col" className={TH}>
+                            No grid row
+                          </th>
+                        ) : null}
                       </tr>
                     </thead>
                     <tbody>
@@ -268,6 +277,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
                             {r.status_down}
                           </td>
                           <td className={`${TD} tabular-nums`}>{r.group_only}</td>
+                          {showNoRow ? <td className={`${TD} tabular-nums`}>{r.no_row}</td> : null}
                         </tr>
                       ))}
                     </tbody>
@@ -282,7 +292,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
           <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
             <div className="max-w-2xl">
               <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-fg">
-                Classification grid <SampleDataNote />
+                Classification grid {config.sample ? <SampleDataNote /> : null}
               </h3>
               <p className="mt-0.5 text-xs text-muted">
                 Each row sets a status and an engagement group, changed independently. Every year also has a Not
@@ -359,15 +369,16 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
 
         <Card>
           <h3 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-fg">
-            Version history <SampleDataNote />
+            Version history {config.sample ? <SampleDataNote /> : null}
           </h3>
           <ul className="divide-y divide-border-soft">
             {cfg.history.map((v) => (
               <li key={v.version} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
                 <div>
-                  <b className="text-fg">{v.version}</b> <span className="text-fg">{v.summary}</span>
+                  <b className="text-fg">{v.version}</b>
+                  {v.summary ? <span className="text-fg"> {v.summary}</span> : null}
                   <div className="text-xs text-muted">
-                    {v.saved_by} · {formatDate(v.saved_at)}
+                    Saved by {v.saved_by} · {formatDate(v.saved_at)}
                     {v.live ? " · live" : ""}
                   </div>
                 </div>
