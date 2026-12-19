@@ -82,6 +82,12 @@ Raise Your Hand slot drops below the title or a long name at 320px instead of wi
   use it. With the light tokens brand `#05698f`, green `#057064`, yellow `#7f5408`, red `#c0253f`,
   muted `#526178` every chip is at least 4.95:1 on bg, panel and panel-2 in both themes.
 
+## CRS: engagement brief not shown (v0.26.2, 2026-12-19)
+
+The group's engagement brief (`engagement_group_engagement`, e.g. "More directive with urgency …") only feeds
+CRS's drafting prompt. The student list and student detail no longer show it. Settings still lists it with the
+group configuration.
+
 ## CRS: outreach to any group and to Year-unknown students (v0.26.1, 2026-12-19)
 
 A group's `outreach` flag only means Stella drafts tailored messages for it; staff can write to any group.

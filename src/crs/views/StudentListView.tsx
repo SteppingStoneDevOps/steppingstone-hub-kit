@@ -284,10 +284,8 @@ export function StudentListView({
                       {r.status ? <StatusBadge status={r.status} /> : <span className="text-muted">No status</span>}
                     </td>
                     <td className="px-4 py-3">
+                      {/* The group's engagement brief feeds CRS's drafting prompt; it isn't shown (Will, 2026-12-19). */}
                       <div className="text-fg">{r.engagement_group_name ?? "—"}</div>
-                      {r.engagement_group_engagement ? (
-                        <div className="text-xs text-muted">{r.engagement_group_engagement}</div>
-                      ) : null}
                     </td>
                     <td className="px-4 py-3 text-fg">{outcomeLabel(r.outcome_type)}</td>
                     <td className="px-4 py-3 text-fg">{r.outcome_status ?? "—"}</td>
