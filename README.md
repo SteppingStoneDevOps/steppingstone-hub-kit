@@ -40,7 +40,7 @@ filter) gain an underline or a `Highlight` border. Nothing sets `forced-color-ad
 
 ## Hover hints, control edges and links (v0.22.0)
 
-WCAG 1.4.13: `InfoHint` and the CRS `ArchetypeChip` share `useHoverHint` (exported, for a hub's own
+WCAG 1.4.13: `InfoHint` (and, until v0.24.0, the CRS `ArchetypeChip`) uses `useHoverHint` (exported, for a hub's own
 tooltips). Escape hides the bubble without moving the pointer or focus (and the first Escape does not
 also close an enclosing `Modal`); the pointer can move onto the bubble; nothing hides it on a timer.
 `InfoHint` is now a client component, and the archetype chip is a focusable button, so keyboard users
@@ -82,6 +82,24 @@ Raise Your Hand slot drops below the title or a long name at 320px instead of wi
   use it. With the light tokens brand `#05698f`, green `#057064`, yellow `#7f5408`, red `#c0253f`,
   muted `#526178` every chip is at least 4.95:1 on bg, panel and panel-2 in both themes.
 
+## CRS v2: the CRS service, server-side (v0.24.0, 2026-12-18)
+
+The CRS screens now read CRS itself (steppingstone-crs: its own sign-in and a PostgREST read API), not
+headless `/crs/*`. The old CRS views (Executive/Year Overview, student list and detail, Ask Stella, the
+outreach builder, archetype chips) are removed; a hub that still imports them must stay on v0.23.0.
+
+- `@steppingstone/hub-kit/crs-server` (server only, never from a `"use client"` file): `createCrsClient`
+  (sign-in with the hub session, per-session token cache, one re-sign-in on a 401, typed `CrsError`s),
+  typed reads over the CRS views and rpcs, and `pending.ts`, the one adapter for data CRS doesn't serve yet.
+  Every adapter result is `{ sample: true, data }` and is labelled "Sample data" on screen.
+- `@steppingstone/hub-kit` (`src/crs`): row types, pure helpers (`statusMix`, `byYear`,
+  `summarizeMovement`, `schoolYearStart`, CSV), and the views: `OverviewView`, `SchoolListView`,
+  `SchoolTabs`, `InsightsView`, `CalendarView`, `CrsCheckView`, `StudentListView`, `StudentDetailView`,
+  `OutreachHistoryView`, `OutreachDetailView`, `OutreachFlow`, `SettingsView`.
+- `crs-data-needs.md` (package root) lists the exact fields and filters the sample-data screens need. CRS
+  builds its API to match it; when a read ships, only the matching function in `pending.ts` changes.
+- Each hub sets `CRS_SIGNIN_URL` and `CRS_API_URL` (contract: steppingstone-crs `docs/hub-integration.md`).
+
 ## Consuming it (already wired in both hubs)
 
 1. `package.json` → `"@steppingstone/hub-kit": "github:SteppingStoneDevOps/steppingstone-hub-kit#v0.1.0"`
@@ -96,8 +114,8 @@ shims, which point here).
 ```bash
 npm install
 npm run typecheck   # tsc --noEmit over src
-npm run test        # vitest — the rule modules (courses, departments, services, support, CRS narrative,
-                    # archetypes) and behaviour tests for Modal, Raise Your Hand and the CRS student page
+npm run test        # vitest — the rule modules (courses, departments, services, support), the CRS client
+                    # and views, and behaviour tests for Modal and Raise Your Hand
 npm run check       # both
 ```
 

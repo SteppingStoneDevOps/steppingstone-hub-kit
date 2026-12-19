@@ -1,24 +1,21 @@
-// CRS (Career Readiness Signal) UI — shared source of truth, consumed by advisor-hub (and later
-// admin-hub) via transpilePackages + @source. The action components (AskStella, OutreachBuilder,
-// SendEmail) take their server actions as injected props (AskStellaFn / GenerateOutreachFn) — the
-// server actions themselves stay in the host hub, not the package.
+// CRS (Career Readiness Score) screens, shared by the Admin Hub and the Advisor Hub. Client-safe: types,
+// pure helpers and views. The server-side client (sign-in, token cache, reads, the sample-data adapter)
+// is a separate entry point, "@steppingstone/hub-kit/crs-server", so it never reaches a browser bundle.
 export * from "./types";
-export * from "./archetypes";
-export * from "./constants";
-export * from "./insights";
-export * from "./api";
-export * from "./ArchetypeChip";
-export * from "./PrintButton";
-export * from "./ExecutiveOverviewView";
-export * from "./YearOverviewView";
-export * from "./StudentListView";
-export * from "./StudentDetailView";
-export * from "./AskStella";
-export * from "./OutreachBuilder";
-export * from "./SendEmail";
+export * from "./derive";
+export * from "./ui";
 
-// `NarrativePoint` is declared in BOTH ./types (the public shape carried by InstitutionOverview,
-// with `recommendation`) and ./insights (an internal {what, soWhat} used only inside that module).
-// Both files are a pure move from advisor-hub; this explicit re-export resolves the star-export
-// ambiguity in favor of the public ./types one (what advisor-hub always consumed).
-export type { NarrativePoint } from "./types";
+// Views (see crs-data-needs.md for which parts are sample data).
+export * from "./views/OverviewView";
+export * from "./views/SchoolListView";
+export * from "./views/SchoolTabs";
+export * from "./views/InsightsView";
+export * from "./views/CalendarView";
+export * from "./views/CrsCheckView";
+export * from "./views/StudentListView";
+export * from "./views/StudentDetailView";
+export * from "./views/OutreachHistoryView";
+export * from "./views/OutreachDetailView";
+export * from "./views/OutreachFlow";
+export * from "./views/SettingsView";
+export { MERGE_FIELDS, fillMergeFields, kindLabel } from "./views/outreachShared";

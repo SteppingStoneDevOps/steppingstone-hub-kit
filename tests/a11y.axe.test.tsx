@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "vitest-axe";
 import * as axeMatchers from "vitest-axe/matchers";
@@ -18,10 +18,6 @@ import { PageHeader } from "../src/PageHeader";
 import { RaiseYourHandModal } from "../src/RaiseYourHand";
 import { ThemeProvider } from "../src/ThemeProvider";
 import { Field, Input, RequiredNote, Select, Textarea } from "../src/form";
-import { AskStella } from "../src/crs/AskStella";
-import { OutreachBuilder } from "../src/crs/OutreachBuilder";
-import { SendEmail } from "../src/crs/SendEmail";
-import type { StudentSummary } from "../src/crs/types";
 
 expect.extend(axeMatchers);
 declare module "vitest" {
@@ -66,42 +62,6 @@ const COLUMNS: Column<Row>[] = [
     filter: { options: ["Active", "Invited"], value: (r) => r.status },
   },
 ];
-
-const STUDENTS: StudentSummary[] = [
-  {
-    student_guid: "s1",
-    display_name: "Ada Lovelace",
-    major: "Mathematics",
-    status: "On Track",
-    archetype: "Ascending",
-    engagement_play: null,
-    momentum_direction: "up",
-    year_in_program: 2,
-    last_activity_at: null,
-    last_activity_type: null,
-    primary_risk_factor: null,
-    recommended_next_step: null,
-  },
-  {
-    student_guid: "s2",
-    display_name: "Grace Hopper",
-    major: null,
-    status: "At Risk",
-    archetype: "Going Dark",
-    engagement_play: null,
-    momentum_direction: "down",
-    year_in_program: 3,
-    last_activity_at: null,
-    last_activity_type: null,
-    primary_risk_factor: null,
-    recommended_next_step: null,
-  },
-];
-
-const drafts = vi.fn(async (guids: string[]) =>
-  guids.map((g) => ({ student_guid: g, display_name: null, archetype: null, subject: `Hi ${g}`, body: "Body" })),
-);
-const askStella = vi.fn(async () => ({ reply: "Here is my read.", session_id: "sess" }));
 
 describe("axe: primitives", () => {
   it("Button, all four variants, plus a disabled one", async () => {
@@ -268,55 +228,5 @@ describe("axe: primitives", () => {
     fireEvent.click(screen.getByText("Something is broken"));
     expect(screen.getByRole("textbox")).toBeTruthy();
     await expectClean();
-  });
-});
-
-describe("axe: CRS overlays", () => {
-  it("AskStella, open, with the opening reply in the thread", async () => {
-    render(<AskStella studentGuid="s1" firstName="Ada" archetype="Ascending" askStella={askStella} />);
-    const trigger = screen.getByRole("button", { name: /^Ask Stella$/ });
-    trigger.focus(); // fireEvent.click does not move focus, so give the trap something to return to
-    fireEvent.click(trigger);
-    const dialog = await screen.findByRole("dialog", { name: /Ask Stella/ });
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    await screen.findByText("Here is my read.");
-    await expectClean();
-    // Focus moved into the panel on open; Escape closes it and focus returns to the trigger.
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-  });
-
-  it("OutreachBuilder, each of its three steps", async () => {
-    const onClose = vi.fn();
-    render(<OutreachBuilder students={STUDENTS} onClose={onClose} generateOutreachDrafts={drafts} />);
-    const dialog = screen.getByRole("dialog", { name: /Generate Student Outreach/ });
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    await expectClean();
-    fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await expectClean();
-    fireEvent.click(screen.getByRole("button", { name: /Broadcast/ }));
-    expect(screen.getByLabelText("Subject Line")).toBeTruthy();
-    await expectClean();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("SendEmail, open", async () => {
-    render(<SendEmail studentGuid="s1" firstName="Ada" email="ada@example.edu" generateOutreachDrafts={drafts} />);
-    const trigger = screen.getByRole("button", { name: /Send Email to Ada/ });
-    trigger.focus();
-    fireEvent.click(trigger);
-    const dialog = await screen.findByRole("dialog", { name: /Send Email to Ada/ });
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(screen.getByLabelText("Subject")).toBeTruthy();
-    expect(screen.getByLabelText("Message")).toBeTruthy();
-    await expectClean();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
   });
 });
