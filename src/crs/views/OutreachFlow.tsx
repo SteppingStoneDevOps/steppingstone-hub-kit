@@ -14,6 +14,10 @@
  *
  * `startJob` and `redraft` are server actions the hub page passes in (the hub wraps startOutreachJob and
  * draftBroadcast with its CRS client).
+ *
+ * Drafting with Stella can be off in a lane while the rest of the outreach API works. draftBroadcast then
+ * returns CRS's message as `stellaOff`: the screen shows it, staff write the one message for the group, and
+ * personal messages (which need Stella) can't be picked.
  */
 import { useId, useMemo, useState } from "react";
 import Link from "next/link";
@@ -25,6 +29,7 @@ import { EmptyState } from "../../EmptyState";
 import { Modal } from "../../Modal";
 import { Field, Input, Textarea } from "../../form";
 import type {
+  CrsBroadcastDraft,
   CrsDraftState,
   CrsGroupContext,
   CrsGroupRow,
@@ -91,9 +96,9 @@ export interface OutreachFlowProps {
   students: OutreachFlowStudent[];
   senderName: string;
   context: Sample<CrsGroupContext>;
-  initialDraft: Sample<{ subject: string; body: string }>;
+  initialDraft: Sample<CrsBroadcastDraft>;
   startJob: (input: StartJobInput) => Promise<Sample<CrsOutreachJobDraft>>;
-  redraft: () => Promise<Sample<{ subject: string; body: string }>>;
+  redraft: () => Promise<Sample<CrsBroadcastDraft>>;
   /** The outreach API's actions. Without it, every review action stays local (sample behaviour). */
   api?: OutreachFlowApi;
 }
@@ -122,6 +127,11 @@ Career Services, {{school_name}}`;
 
 function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "group";
+}
+
+/** True when the text uses the {{program_year}} merge field. */
+export function usesProgramYear(...texts: string[]): boolean {
+  return texts.some((t) => /\{\{\s*program_year\s*\}\}/.test(t));
 }
 
 function opening(body: string): string {
@@ -193,6 +203,7 @@ export function OutreachFlow({
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [remotePreview, setRemotePreview] = useState<{ subject: string; body: string } | null>(null);
+  const [stellaOff, setStellaOff] = useState<string | null>(initialDraft.data.stellaOff ?? null);
   const modeName = useId();
   /** Review actions go through the outreach API only for a real job. */
   const live = Boolean(api) && !jobSample;
@@ -255,6 +266,8 @@ export function OutreachFlow({
     setError(null);
     try {
       const d = await redraft();
+      setStellaOff(d.data.stellaOff ?? null);
+      if (d.data.stellaOff) return;
       setSubject(d.data.subject);
       setBody(d.data.body);
       setDraftSample(d.sample);
@@ -611,6 +624,8 @@ export function OutreachFlow({
   // Compose
   // -------------------------------------------------------------------------------------------------
   const ctx = context.data;
+  const noYear = students.filter((s) => s.program_year == null).length;
+  const yearWarning = mode === "broadcast" && noYear > 0 && usesProgramYear(subject, body);
   const used: { label: string; value: string }[] = [
     { label: "Students", value: String(ctx.students) },
     { label: "With an application (180 days)", value: String(ctx.withApplication180) },
@@ -641,6 +656,16 @@ export function OutreachFlow({
         </p>
       </div>
 
+      {stellaOff ? (
+        <div
+          role="note"
+          data-testid="stella-off"
+          className="rounded-xl border border-border bg-panel-2 px-4 py-3 text-sm text-fg"
+        >
+          {stellaOff}
+        </div>
+      ) : null}
+
       <fieldset className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <legend className="sr-only">Kind of message</legend>
         {(
@@ -648,26 +673,33 @@ export function OutreachFlow({
             {
               value: "broadcast",
               title: "One message for the group",
-              text: "Stella drafts one message from what the group has in common. You edit it; each student's name and details are filled in when you export.",
+              text: stellaOff
+                ? "You write one message for the group. Each student's name and details are filled in when you export."
+                : "Stella drafts one message from what the group has in common. You edit it; each student's name and details are filled in when you export.",
+              off: false,
             },
             {
               value: "personalized",
               title: "A personal message for each student",
-              text: "Stella drafts one message per student from their own platform activity. You review and edit each one.",
+              text: stellaOff
+                ? "Needs drafting with Stella, which isn't switched on yet."
+                : "Stella drafts one message per student from their own platform activity. You review and edit each one.",
+              off: Boolean(stellaOff),
             },
           ] as const
         ).map((o) => (
           <label
             key={o.value}
-            className={`flex cursor-pointer gap-3 rounded-xl border bg-panel p-4 ${
-              mode === o.value ? "border-indigo" : "border-border"
-            }`}
+            className={`flex gap-3 rounded-xl border bg-panel p-4 ${
+              o.off ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+            } ${mode === o.value ? "border-indigo" : "border-border"}`}
           >
             <input
               type="radio"
               name={modeName}
               value={o.value}
               checked={mode === o.value}
+              disabled={o.off}
               onChange={() => setMode(o.value)}
               className="mt-1"
             />
@@ -691,11 +723,13 @@ export function OutreachFlow({
             <>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-fg">
-                  Draft {draftSample ? <SampleDataNote /> : null}
+                  {stellaOff ? "Your message" : "Draft"} {draftSample ? <SampleDataNote /> : null}
                 </h2>
-                <Button size="sm" variant="ghost" onClick={onRedraft} disabled={busy !== null}>
-                  {busy === "redraft" ? "Drafting…" : "↻ New draft"}
-                </Button>
+                {stellaOff ? null : (
+                  <Button size="sm" variant="ghost" onClick={onRedraft} disabled={busy !== null}>
+                    {busy === "redraft" ? "Drafting…" : "↻ New draft"}
+                  </Button>
+                )}
               </div>
               <Field label="Subject">
                 <Input
@@ -724,6 +758,14 @@ export function OutreachFlow({
                   </code>
                 ))}
               </p>
+              {yearWarning ? (
+                <p role="alert" data-testid="program-year-warning" className="mt-2 text-sm text-red">
+                  {noYear} of these students {noYear === 1 ? "has" : "have"} no year on file, so{" "}
+                  <code className="rounded bg-chip px-1 py-0.5 text-[11px]">{"{{program_year}}"}</code> can&apos;t be
+                  filled in and {noYear === 1 ? "their message" : "their messages"} won&apos;t be made. Take it out to
+                  write to everyone.
+                </p>
+              ) : null}
               {showPreview ? (
                 <section aria-labelledby="oc-preview" className="mt-4 rounded-lg border border-border-soft bg-panel-2 p-4">
                   <h3 id="oc-preview" className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -765,7 +807,7 @@ export function OutreachFlow({
         <div className="flex flex-col gap-4">
           <Card>
             <h2 className="mb-1 flex items-center gap-2 font-display text-sm font-semibold text-fg">
-              What Stella used {context.sample ? <SampleDataNote /> : null}
+              {stellaOff ? "About the group" : "What Stella used"} {context.sample ? <SampleDataNote /> : null}
             </h2>
             <p className="mb-3 text-xs text-muted">The group as a whole. No names or individual details.</p>
             <dl className="space-y-1.5 text-sm">

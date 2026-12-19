@@ -154,7 +154,8 @@ describe("StudentListView", () => {
       "Going to grad school",
     ]);
     expect(within(screen.getByRole("combobox", { name: "Year" })).getByRole("option", { name: "Year unknown" })).toBeTruthy();
-    expect(screen.queryByText(/Major/)).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "Major" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Major" })).toBeTruthy();
     expect(screen.queryByText(/Classes/)).toBeNull();
     expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();
   });
@@ -310,6 +311,12 @@ function section(name: string): HTMLElement {
 }
 
 describe("StudentDetailView", () => {
+  it("shows the class year and major when CRS has them", () => {
+    detail({ student: student({ graduation_year: 2028, graduation_year_source: "university_file", major: "Biology" }) });
+    expect(screen.getByText("Class of 2028")).toBeTruthy();
+    expect(screen.getByText("Biology")).toBeTruthy();
+  });
+
   it("shows the header, since date, recommendation and the message link", async () => {
     detail();
     expect(screen.getByRole("heading", { level: 1, name: "Avery Chen" })).toBeTruthy();

@@ -82,6 +82,22 @@ Raise Your Hand slot drops below the title or a long name at 320px instead of wi
   use it. With the light tokens brand `#05698f`, green `#057064`, yellow `#7f5408`, red `#c0253f`,
   muted `#526178` every chip is at least 4.95:1 on bg, panel and panel-2 in both themes.
 
+## CRS: outreach live, major and graduation year, imported counts (v0.26.0, 2026-12-19)
+
+- **Outreach on the real API.** With `CRS_OUTREACH_URL` set, compose and review call CRS. Drafting with Stella
+  can be off in a lane (503): `draftBroadcast` then returns `stellaOff` (CRS's message) and a blank start, and
+  `OutreachFlow` shows the message, lets staff write the one message for the group and disables personal
+  messages. `CrsError.serverMessage` carries the outreach API's own `error` text (nothing else from a body).
+- **Who edited, approved and exported.** `editOutreachDraft`, `approveAllOutreachDrafts` and
+  `exportOutreachCsv` take the signed-in staff member's display name (`byName`, sent as `by_name`). The hub
+  reads it from its own session. The outreach detail shows `edited_by_name` and `approved_by_name`.
+- **`{{program_year}}` warning** on compose when any student in the target has no year: CRS can't fill it, so
+  those messages fail.
+- **Student fields (CRS 210).** `major`, `graduation_year`, `graduation_year_source` on `CrsResultRow`. Student
+  header shows "Class of …" and the major; the student list has a Major column and a `major` filter
+  (`StudentListParams.major` → `StudentListFilter.major`, case-insensitive). Hubs pass `major: params.major`.
+- **Insights (CRS 220).** "Signed in, of imported" from `v_school_activity.imported` / `imported_signed_in`.
+
 ## CRS v2: the CRS service, server-side (v0.24.0, 2026-12-18)
 
 The CRS screens now read CRS itself (steppingstone-crs: its own sign-in and a PostgREST read API), not

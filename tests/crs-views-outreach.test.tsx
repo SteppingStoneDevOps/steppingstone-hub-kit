@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "vitest-axe";
 import * as axeMatchers from "vitest-axe/matchers";
@@ -554,5 +554,80 @@ describe("SettingsView", () => {
     expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["↑ 4", "↓ 9", "2", "3"]);
     expect(screen.queryByText("Sample data")).toBeNull();
     await expectClean();
+  });
+});
+
+describe("OutreachFlow: drafting with Stella off", () => {
+  const OFF = "Drafting with Stella isn't switched on yet. Write the message and send it as one message for the group.";
+
+  it("shows CRS's message, lets staff write the broadcast and disables personal messages", async () => {
+    const user = userEvent.setup();
+    const startJob = vi.fn(async (i: StartJobInput) => realJob(i));
+    const props = flowProps(startJob);
+    render(
+      <OutreachFlow
+        {...props}
+        context={{ ...props.context, sample: false }}
+        initialDraft={{ sample: false, data: { subject: "", body: "Hi {{first_name}},\n\n{{sender_name}}", stellaOff: OFF } }}
+      />,
+    );
+    expect(screen.getByTestId("stella-off").textContent).toBe(OFF);
+    expect(screen.queryByRole("button", { name: /New draft/ })).toBeNull();
+    expect((screen.getByRole("radio", { name: /A personal message for each student/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole("heading", { name: /About the group/ })).toBeTruthy();
+    const create = screen.getByRole("button", { name: "Create 4 messages" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    await user.type(screen.getByLabelText("Subject"), "A next step");
+    expect(create.disabled).toBe(false);
+    await expectClean();
+    await user.click(create);
+    expect(startJob).toHaveBeenCalledWith(expect.objectContaining({ mode: "broadcast", subject: "A next step" }));
+  });
+
+  it("warns when {{program_year}} is used and a student has no year", async () => {
+    const props = flowProps(vi.fn(async (i: StartJobInput) => jobDraft(i)));
+    const students = [...STUDENTS.slice(0, 3), { ...STUDENTS[3], program_year: null }];
+    render(<OutreachFlow {...props} students={students} />);
+    expect(screen.queryByTestId("program-year-warning")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Year {{program_year}}" } });
+    expect(screen.getByTestId("program-year-warning").textContent).toMatch(/1 of these students has no year on file/);
+  });
+});
+
+describe("OutreachDetailView: who edited and approved", () => {
+  it("names the editor and the approver when CRS has them", () => {
+    render(
+      <OutreachDetailView
+        base={BASE}
+        job={job({})}
+        groups={GROUPS}
+        messages={[
+          {
+            message_id: "m1",
+            student_id: "st-0",
+            job_id: "j1",
+            channel: "email",
+            subject: "Hi",
+            sent_at: "2026-12-10T09:05:00Z",
+            status: "exported",
+            school_id: "s1",
+            mode: "broadcast",
+            engagement_group_id: "EG04",
+            student_status: "At Risk",
+            actor_name: "Dana Whitfield",
+            body: "Body",
+            draft_id: "d1",
+            edited: true,
+            approved_at: "2026-12-10T09:00:00Z",
+            edited_by_name: "Dana Whitfield",
+            approved_by_name: "Jordan Park",
+          },
+        ]}
+        students={{ "st-0": { first_name: "Avery", last_name: "Test", email: "avery@sample.edu" } }}
+        effect={{ sample: false, data: { job_id: "j1", reached: 1, moved_up: null } }}
+      />,
+    );
+    expect(screen.getByText("Edited before approval by Dana Whitfield")).toBeTruthy();
+    expect(screen.getByText(/Approved by Jordan Park,/)).toBeTruthy();
   });
 });

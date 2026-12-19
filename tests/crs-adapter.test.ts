@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CrsClient, CrsQuery } from "../src/crs-server/client";
-import { clearCrsTokenCache, createCrsClient } from "../src/crs-server/client";
+import { clearCrsTokenCache, createCrsClient, CrsError } from "../src/crs-server/client";
 import {
   approveAllOutreachDrafts,
   draftBroadcast,
@@ -15,6 +15,7 @@ import {
   getStudentFoundationPieces,
   previewConfigChange,
   retryOutreachDraft,
+  STAFF_BROADCAST_START,
   startOutreachJob,
   toGroupContext,
 } from "../src/crs-server/pending";
@@ -272,6 +273,67 @@ describe("outreach: on, matches outreach/api.py", () => {
     ]);
     expect(calls[0].body).toEqual({ approve: true });
     expect(calls[2].query).toEqual({ again: "true" });
+  });
+});
+
+describe("insights: imported and signed in (220)", () => {
+  it("reads imported and imported_signed_in", async () => {
+    const { client } = fake({
+      v_school_activity: [{ school_id: "A", scored_students: 100, active_30d: 70, not_started: 8, imported: 120, imported_signed_in: 90 }],
+      v_school_activity_by_area: [],
+      v_school_foundation: [],
+      "rpc/outreach_effect_summary": [],
+    });
+    const i = await getSchoolInsights(client, "A", "2026-08-15");
+    expect(i.data).toMatchObject({ imported: 120, signedIn: 90, notStarted: 8 });
+  });
+});
+
+describe("outreach: who acted, and Stella drafting off", () => {
+  it("sends by_name on edit, approve-all and export", async () => {
+    const { client, calls } = fake(
+      {
+        "PATCH outreach/drafts/d1": { draft_id: "d1", status: "edited" },
+        "POST outreach/jobs/j1/approve-all": { job_id: "j1", approved: 1, review: {} },
+        "GET outreach/jobs/j1/export": "",
+      },
+      { outreachOn: true },
+    );
+    await editOutreachDraft(client, "d1", { subject: "S", body: "B" }, "Dana Whitfield");
+    await approveAllOutreachDrafts(client, "j1", "Dana Whitfield");
+    await exportOutreachCsv(client, "j1", { byName: "Dana Whitfield" });
+    expect(calls[0].body).toEqual({ subject: "S", body: "B", by_name: "Dana Whitfield" });
+    expect(calls[1].body).toEqual({ by_name: "Dana Whitfield" });
+    expect(calls[2].query).toEqual({ by_name: "Dana Whitfield" });
+  });
+
+  it("a 503 from broadcast-drafts returns CRS's message and a blank start", async () => {
+    const msg = "Drafting with Stella isn't switched on yet. Write the message and send it as one message for the group.";
+    const { client } = fake(
+      {
+        "POST outreach/broadcast-drafts": () => {
+          throw new CrsError("unavailable", "CRS read failed (outreach/broadcast-drafts, 503)", 503, msg);
+        },
+      },
+      { outreachOn: true },
+    );
+    const d = await draftBroadcast(client, "EG04");
+    expect(d.sample).toBe(false);
+    expect(d.data.stellaOff).toBe(msg);
+    expect(d.data.subject).toBe("");
+    expect(d.data.body).toBe(STAFF_BROADCAST_START);
+  });
+
+  it("other outreach failures still raise", async () => {
+    const { client } = fake(
+      {
+        "POST outreach/broadcast-drafts": () => {
+          throw new CrsError("unavailable", "CRS read failed (outreach/broadcast-drafts, 500)", 500);
+        },
+      },
+      { outreachOn: true },
+    );
+    await expect(draftBroadcast(client, "EG04")).rejects.toBeInstanceOf(CrsError);
   });
 });
 

@@ -80,6 +80,8 @@ export interface StudentListFilter {
   status?: string;
   groupId?: string;
   outcomeStatus?: string;
+  /** Part of a major (210), case-insensitive. */
+  major?: string;
   search?: string;
   /** PostgREST order, e.g. "last_name.asc". Defaults to status, group, then name. */
   order?: string;
@@ -104,6 +106,8 @@ export function studentListQuery(f: StudentListFilter): CrsQuery {
   else if (typeof f.year === "number") q.program_year = `eq.${f.year}`;
   const s = sanitizeSearch(f.search);
   if (s) q.or = `(first_name.ilike.*${s}*,last_name.ilike.*${s}*,email.ilike.*${s}*)`;
+  const m = sanitizeSearch(f.major);
+  if (m) q.major = `ilike.*${m}*`;
   return q;
 }
 

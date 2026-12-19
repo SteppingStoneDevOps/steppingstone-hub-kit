@@ -163,6 +163,11 @@ describe("CRS reads", () => {
     expect(studentListQuery({}).program_year).toBeUndefined();
   });
 
+  it("filters by part of a major, case-insensitively", () => {
+    expect(studentListQuery({ major: "Comp(uter" }).major).toBe("ilike.*Computer*");
+    expect(studentListQuery({}).major).toBeUndefined();
+  });
+
   it("reads the total from Content-Range", async () => {
     const { client, calls } = setup((url) =>
       url === SIGNIN ? signedIn() : json([{ student_id: "s1" }], 200, { "content-range": "0-0/286" }),
@@ -195,5 +200,31 @@ describe("CRS reads", () => {
       resultRows: 42,
       schoolsVisible: 1,
     });
+  });
+});
+
+describe("CRS client: outreach errors", () => {
+  it("carries the outreach API's error text, and only that", async () => {
+    const client = createCrsClient({
+      getSessionToken: async () => HUB_TOKEN,
+      signInUrl: SIGNIN,
+      apiUrl: API,
+      outreachUrl: "https://outreach.example",
+      fetch: (async (url: string | URL | Request) =>
+        String(url) === SIGNIN
+          ? signedIn()
+          : json({ error: "Drafting with Stella isn't switched on yet." }, 503)) as unknown as typeof fetch,
+      now: () => NOW,
+    });
+    const err = await client.outreach("POST", "outreach/broadcast-drafts", { body: {} }).catch((e) => e);
+    expect(err).toBeInstanceOf(CrsError);
+    expect(err.status).toBe(503);
+    expect(err.serverMessage).toBe("Drafting with Stella isn't switched on yet.");
+  });
+
+  it("reads never carry a body", async () => {
+    const { client } = setup((url) => (url === SIGNIN ? signedIn() : json({ error: "secret detail" }, 500)));
+    const err = await client.get("v_result_current").catch((e) => e);
+    expect(err.serverMessage).toBeNull();
   });
 });
