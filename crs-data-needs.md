@@ -26,6 +26,10 @@ To switch them on:
 
 Nothing else changes in the hubs.
 
+One gap in the target: a list filtered to "Year unknown" students can't be named as an outreach target, because
+`program_year: null` means every year. The screen needs either a `year_unknown: true` target, or to always send
+`student_ids` for that case (it can).
+
 ## 2. Outreach detail: who edited and approved
 
 `v_outreach_history` has `edited` and `approved_at`. The design also shows who, for example "Drafted by Stella,
