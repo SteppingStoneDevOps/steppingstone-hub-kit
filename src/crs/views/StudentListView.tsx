@@ -88,7 +88,10 @@ export function StudentListView({
   const keep = { year: params.year, q: params.q, outcome: params.outcome, major: params.major };
   const allCount = mix.scored + mix.yearUnknown;
 
-  const showOutreach = Boolean(canStartOutreach && params.group && groupRow?.outreach);
+  // Outreach goes to any group (the group's `outreach` flag only means Stella drafts for it), and to the
+  // Year-unknown students, who have no group.
+  const showGroupOutreach = Boolean(canStartOutreach && params.group && groupRow);
+  const showYearUnknownOutreach = Boolean(canStartOutreach && yearUnknown && !params.group && mix.yearUnknown > 0);
   const outreachCount = sliceGroup?.count ?? total;
 
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -223,12 +226,17 @@ export function StudentListView({
           <Link href={crsRoutes.studentsCsv(base, params)} className={ghostLink}>
             <Download aria-hidden className="size-4" /> Export CSV
           </Link>
-          {showOutreach && params.group ? (
+          {showGroupOutreach && params.group ? (
             <Link
               href={crsRoutes.newOutreach(base, { group: params.group, status: params.status, year: params.year })}
               className={primaryLink}
             >
               <Mail aria-hidden className="size-4" /> Start outreach to this group ({outreachCount.toLocaleString()})
+            </Link>
+          ) : null}
+          {showYearUnknownOutreach ? (
+            <Link href={crsRoutes.newOutreach(base, { year: "unknown" })} className={primaryLink}>
+              <Mail aria-hidden className="size-4" /> Start outreach to these students ({mix.yearUnknown.toLocaleString()})
             </Link>
           ) : null}
         </div>

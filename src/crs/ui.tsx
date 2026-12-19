@@ -144,8 +144,9 @@ export const crsRoutes = {
   outreach: (base: string) => `${base}/outreach`,
   outreachJob: (base: string, jobId: string) => `${base}/outreach/${encodeURIComponent(jobId)}`,
   outreachCsv: (base: string, jobId: string) => `${base}/outreach/${encodeURIComponent(jobId)}/csv`,
-  newOutreach: (base: string, f: { group: string; status?: string | null; year?: number | "unknown" | null; student?: string }) =>
-    `${base}/outreach/new${qs({ group: f.group, status: f.status ?? undefined, year: f.year ?? undefined, student: f.student })}`,
+  /** New outreach to a group (any group), or with no group to Year-unknown students (`year: "unknown"`). */
+  newOutreach: (base: string, f: { group?: string | null; status?: string | null; year?: number | "unknown" | null; student?: string }) =>
+    `${base}/outreach/new${qs({ group: f.group ?? undefined, status: f.status ?? undefined, year: f.year ?? undefined, student: f.student })}`,
   movement: (base: string, from: string) => `${base}/students${qs({ moved: "up", from })}`,
 };
 

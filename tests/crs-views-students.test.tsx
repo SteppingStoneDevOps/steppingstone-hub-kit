@@ -160,7 +160,7 @@ describe("StudentListView", () => {
     expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();
   });
 
-  it("hides outreach when not allowed or the group has outreach off", () => {
+  it("offers outreach on every group (flag off too) and hides it only when not allowed or no group is picked", () => {
     const { rerender } = render(
       <StudentListView base={BASE} params={{ status: "At Risk", group: "g-rtc" }} rows={[student()]} total={1} pageSize={25} mix={MIX} groups={GROUPS} canStartOutreach={false} />,
     );
@@ -168,7 +168,15 @@ describe("StudentListView", () => {
     rerender(
       <StudentListView base={BASE} params={{ status: "At Risk", group: "g-ub" }} rows={[student()]} total={1} pageSize={25} mix={MIX} groups={GROUPS} canStartOutreach />,
     );
-    expect(screen.queryByRole("link", { name: /Start outreach/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Start outreach to this group/ }).getAttribute("href")).toBe(
+      "/advisor/crs/outreach/new?group=g-ub&status=At+Risk",
+    );
+    rerender(
+      <StudentListView base={BASE} params={{ year: "unknown" }} rows={[student()]} total={1} pageSize={25} mix={MIX} groups={GROUPS} canStartOutreach />,
+    );
+    expect(screen.getByRole("link", { name: /Start outreach to these students/ }).getAttribute("href")).toBe(
+      "/advisor/crs/outreach/new?year=unknown",
+    );
     rerender(
       <StudentListView base={BASE} params={{ status: "At Risk" }} rows={[student()]} total={1} pageSize={25} mix={MIX} groups={GROUPS} canStartOutreach />,
     );
@@ -418,7 +426,8 @@ describe("StudentDetailView", () => {
     detail({ student: UNKNOWN, history: [], outreach: [] });
     expect(screen.getByRole("heading", { level: 1, name: "Name not synced yet" })).toBeTruthy();
     expect(screen.getAllByText("Year unknown").length).toBeGreaterThan(0);
-    expect(screen.queryByRole("link", { name: /Message/ })).toBeNull();
+    // No group, but staff can still write to them (CRS targets student_ids).
+    expect(screen.getByRole("link", { name: /Message/ }).getAttribute("href")).toMatch(/\/outreach\/new\?year=unknown&student=/);
     expect(screen.getByText("No outreach to this student yet.")).toBeTruthy();
     expect(screen.getByText("No changes or messages yet this school year.")).toBeTruthy();
     expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();

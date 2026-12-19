@@ -324,6 +324,41 @@ describe("outreach: who acted, and Stella drafting off", () => {
     expect(d.data.body).toBe(STAFF_BROADCAST_START);
   });
 
+  it("doesn't ask Stella for a group she doesn't draft for, or for no group", async () => {
+    const { client, calls } = fake({}, { outreachOn: true });
+    const own = await draftBroadcast(client, "EG03", { stella: false });
+    expect(own).toEqual({ sample: false, data: { subject: "", body: STAFF_BROADCAST_START } });
+    expect((await draftBroadcast(client, null)).data.body).toBe(STAFF_BROADCAST_START);
+    expect(calls).toEqual([]);
+  });
+
+  it("targets Year-unknown students by student_ids, with no group", async () => {
+    const { client, calls } = fake(
+      {
+        "POST outreach/jobs": { job_id: "22222222-2222-2222-2222-222222222222", status: "queued" },
+        "GET outreach/jobs/22222222-2222-2222-2222-222222222222": { state: "done", created_at: "2026-12-19T10:00:00Z", started_at: null },
+        "GET outreach/jobs/22222222-2222-2222-2222-222222222222/drafts": { drafts: [], total: 0 },
+      },
+      { outreachOn: true },
+    );
+    await startOutreachJob(
+      client,
+      {
+        mode: "broadcast",
+        groupId: null,
+        groupName: "Year unknown",
+        status: "",
+        programYear: null,
+        startedBy: "Dana",
+        students: [{ student_id: "s9", first_name: "A", last_name: "B", email: null, school_name: null, program_year: null }],
+        subject: "S",
+        body: "B",
+      },
+      { pollMs: 1 },
+    );
+    expect(calls[0].body).toEqual({ student_ids: ["s9"], mode: "broadcast", sender_name: "Dana", subject: "S", body: "B" });
+  });
+
   it("other outreach failures still raise", async () => {
     const { client } = fake(
       {

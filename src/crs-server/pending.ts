@@ -243,7 +243,8 @@ export async function getSchoolInsights(
 export interface OutreachTargetInput {
   /** Staff (all_schools) must name the school; a university user's own school is implied. */
   schoolId?: string | null;
-  groupId: string;
+  /** Null for Year-unknown students, who have no group: the target is then `studentIds`. */
+  groupId: string | null;
   status?: string | null;
   programYear?: number | null;
   studentIds?: string[];
@@ -252,7 +253,7 @@ export interface OutreachTargetInput {
 function targetBody(t: OutreachTargetInput) {
   return {
     ...(t.schoolId ? { school_id: t.schoolId } : {}),
-    engagement_group_id: t.groupId,
+    ...(t.groupId ? { engagement_group_id: t.groupId } : {}),
     ...(t.status ? { status: t.status } : {}),
     ...(t.programYear != null ? { program_year: t.programYear } : {}),
     ...(t.studentIds?.length ? { student_ids: t.studentIds } : {}),
@@ -296,7 +297,7 @@ export function toGroupContext(r: CrsGroupContextResponse): CrsGroupContext {
 export async function getGroupContext(
   client: CrsClient,
   schoolId: string | null,
-  groupId: string,
+  groupId: string | null,
   students: number,
   target: Omit<OutreachTargetInput, "schoolId" | "groupId"> = {},
 ): Promise<Sample<CrsGroupContext>> {
@@ -344,16 +345,25 @@ const STELLA_OFF_FALLBACK = "Drafting with Stella isn't switched on yet. Write t
 /**
  * Draft one message for a group (POST /outreach/broadcast-drafts). Call again for a fresh draft. A 503 means
  * drafting with Stella is off in this lane: the answer is then a blank start and CRS's message (`stellaOff`).
+ *
+ * Stella drafts only for a group whose `outreach` flag is on (it needs the group's prompt). For any other
+ * group, and for Year-unknown students (no group), pass `stella: false`: the answer is the blank start, and
+ * CRS isn't asked.
  */
 export async function draftBroadcast(
   client: CrsClient,
-  groupId: string,
-  target: Omit<OutreachTargetInput, "groupId"> & { senderName?: string | null } = {},
+  groupId: string | null,
+  target: Omit<OutreachTargetInput, "groupId"> & { senderName?: string | null; stella?: boolean } = {},
 ): Promise<Sample<CrsBroadcastDraft>> {
+  if (target.stella === false || !groupId) {
+    const start = { subject: "", body: STAFF_BROADCAST_START };
+    return client.outreachOn ? real(start) : sample(start);
+  }
   if (client.outreachOn) {
     try {
+      const { senderName, stella: _stella, ...rest } = target;
       const r = await client.outreach<CrsBroadcastDraftResponse>("POST", "outreach/broadcast-drafts", {
-        body: { ...targetBody({ groupId, ...target }), ...(target.senderName ? { sender_name: target.senderName } : {}) },
+        body: { ...targetBody({ groupId, ...rest }), ...(senderName ? { sender_name: senderName } : {}) },
       });
       return real({ subject: r.subject, body: r.body });
     } catch (err) {
@@ -370,7 +380,8 @@ export { fillMergeFields };
 
 export interface StartOutreachJobInput {
   mode: "broadcast" | "personalized";
-  groupId: string;
+  /** Null for Year-unknown students (no group): CRS targets `student_ids`, which are always sent. */
+  groupId: string | null;
   groupName: string;
   status: string;
   programYear: number | null;
@@ -547,7 +558,7 @@ export async function exportOutreachCsv(
 function sampleOutreachJob(
   input: {
     mode: "broadcast" | "personalized";
-    groupId: string;
+    groupId: string | null;
     groupName: string;
     status: string;
     programYear: number | null;
