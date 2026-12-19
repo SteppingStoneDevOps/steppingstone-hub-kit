@@ -217,9 +217,6 @@ export function StudentDetailView({
           {!student.status ? (
             <p className="mt-1 text-sm text-muted">No status until CRS can place this student in a year.</p>
           ) : null}
-          {student.engagement_group_engagement ? (
-            <p className="mt-1 text-sm text-muted">Recommended: {student.engagement_group_engagement}</p>
-          ) : null}
         </div>
       </Card>
 

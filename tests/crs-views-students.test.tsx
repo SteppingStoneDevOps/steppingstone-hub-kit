@@ -131,7 +131,7 @@ describe("StudentListView", () => {
 
     expect(screen.getByRole("link", { name: "Avery Chen" }).getAttribute("href")).toBe("/advisor/crs/students/s1");
     expect(screen.getByText("avery.chen@sample.edu")).toBeTruthy();
-    expect(screen.getByText("Outcome related outreach + referral to Career Services")).toBeTruthy();
+    expect(screen.queryByText(/Outcome related outreach/)).toBeNull();
     expect(screen.getByText("None yet")).toBeTruthy();
     expect(screen.getByText("Your next step toward a summer internship")).toBeTruthy();
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
@@ -330,7 +330,7 @@ describe("StudentDetailView", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Avery Chen" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Back to Ready to Convert/ }).getAttribute("href")).toBe("/advisor/crs/students?group=g-rtc");
     expect(screen.getByText("since 18 Nov 2026")).toBeTruthy();
-    expect(screen.getByText("Recommended: Outcome related outreach + referral to Career Services")).toBeTruthy();
+    expect(screen.queryByText(/Recommended:|Outcome related outreach/)).toBeNull();
     expect(screen.getByText(/avery\.chen@sample\.edu · Sample University/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /Message Avery/ }).getAttribute("href")).toBe(
       "/advisor/crs/outreach/new?group=g-rtc&status=At+Risk&year=3&student=s1",
