@@ -25,6 +25,7 @@ import type {
   Sample,
 } from "../crs/types";
 import type { CrsClient } from "./client";
+import { fillMergeFields } from "../crs/views/outreachShared";
 import { REFERENCE_CONFIG_VERSION, REFERENCE_GRID, REFERENCE_THRESHOLDS } from "./referenceConfig";
 
 const sample = <T>(data: T): Sample<T> => ({ sample: true, data });
@@ -209,18 +210,7 @@ export async function draftBroadcast(
   return sample({ subject: BROADCAST_SUBJECT, body: BROADCAST_BODY });
 }
 
-/** Fill the merge fields for one student. */
-export function fillMergeFields(
-  text: string,
-  v: { first_name?: string | null; last_name?: string | null; school_name?: string | null; program_year?: number | null; sender_name?: string | null },
-): string {
-  return text
-    .replace(/\{\{first_name\}\}/g, v.first_name ?? "")
-    .replace(/\{\{last_name\}\}/g, v.last_name ?? "")
-    .replace(/\{\{school_name\}\}/g, v.school_name ?? "")
-    .replace(/\{\{program_year\}\}/g, v.program_year != null ? String(v.program_year) : "")
-    .replace(/\{\{sender_name\}\}/g, v.sender_name ?? "");
-}
+export { fillMergeFields };
 
 /**
  * Start an outreach job (broadcast or personalized) for real students, returning sample drafts. The

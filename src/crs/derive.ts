@@ -33,30 +33,28 @@ export function daysAgo(n: number, today: Date = new Date()): Date {
   return d;
 }
 
-/** "14 Dec 2026" (or "14 Dec" with short). Dates are shown in UTC so server and client agree. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * "14 Dec 2026" (or "14 Dec" with short). UTC, so server and client agree. Month names are fixed here
+ * (not Intl) because en-GB writes September as "Sept".
+ */
 export function formatDate(iso: string | null | undefined, opts: { short?: boolean } = {}): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    ...(opts.short ? {} : { year: "numeric" }),
-    timeZone: "UTC",
-  });
+  const base = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  return opts.short ? base : `${base} ${d.getUTCFullYear()}`;
 }
 
+/** "2 Oct, 09:05" (UTC). */
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("en-GB", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${hh}:${mm}`;
 }
 
 export function pct(n: number, total: number): number {

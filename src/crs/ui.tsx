@@ -136,6 +136,8 @@ export const crsRoutes = {
   overview: (base: string) => base,
   students: (base: string, f: StudentListParams = {}) =>
     `${base}/students${qs({ year: f.year, status: f.status, group: f.group, q: f.q, outcome: f.outcome, page: f.page && f.page > 1 ? f.page : undefined })}`,
+  studentsCsv: (base: string, f: StudentListParams = {}) =>
+    `${base}/students/csv${qs({ year: f.year, status: f.status, group: f.group, q: f.q, outcome: f.outcome })}`,
   student: (base: string, studentId: string) => `${base}/students/${encodeURIComponent(studentId)}`,
   outreach: (base: string) => `${base}/outreach`,
   outreachJob: (base: string, jobId: string) => `${base}/outreach/${encodeURIComponent(jobId)}`,
