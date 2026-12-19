@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { InfoHint } from "../src/InfoHint";
 import { Modal } from "../src/Modal";
-import { ArchetypeChip } from "../src/crs/ArchetypeChip";
 
 afterEach(() => {
   cleanup();
@@ -12,7 +11,7 @@ afterEach(() => {
 });
 
 /*
- * WCAG 1.4.13 Content on Hover or Focus (v0.22.0). InfoHint and ArchetypeChip share
+ * WCAG 1.4.13 Content on Hover or Focus (v0.22.0). InfoHint uses
  * useHoverHint: the content is dismissible (Escape, without moving hover or focus), hoverable
  * (the pointer can move onto it) and persistent (no timeout). The bubble is hidden with
  * `hidden` on its positioning wrapper (since v0.22.1; `invisible` before), read from the class.
@@ -106,54 +105,6 @@ describe("InfoHint", () => {
   });
 });
 
-describe("ArchetypeChip", () => {
-  it("is reachable by keyboard and its tooltip opens on focus (it was hover-only)", async () => {
-    const user = userEvent.setup();
-    render(<ArchetypeChip archetype="Ascending" />);
-    const chip = screen.getByRole("button", { name: "Ascending" });
-    const tip = screen.getByRole("tooltip", { hidden: true });
-    expect(chip.getAttribute("aria-describedby")).toBe(tip.id);
-    expect(shown(tip)).toBe(false);
-    await user.tab();
-    expect(document.activeElement).toBe(chip);
-    expect(shown(tip)).toBe(true);
-    await user.keyboard("{Escape}");
-    expect(shown(tip)).toBe(false);
-    expect(document.activeElement).toBe(chip);
-  });
-
-  it("is hoverable and dismissible with the pointer still over it", async () => {
-    const user = userEvent.setup();
-    render(<ArchetypeChip archetype="Ascending" />);
-    const chip = screen.getByRole("button", { name: "Ascending" });
-    const tip = screen.getByRole("tooltip", { hidden: true });
-    await user.hover(chip);
-    await user.hover(tip);
-    expect(shown(tip)).toBe(true);
-    await user.keyboard("{Escape}");
-    expect(shown(tip)).toBe(false);
-  });
-
-  it("Enter on the chip does not trigger a clickable row around it", async () => {
-    const user = userEvent.setup();
-    const onRow = vi.fn();
-    render(
-      <table>
-        <tbody>
-          <tr onClick={onRow}>
-            <td>
-              <ArchetypeChip archetype="Ascending" />
-            </td>
-          </tr>
-        </tbody>
-      </table>,
-    );
-    await user.tab();
-    await user.keyboard("{Enter}");
-    expect(onRow).not.toHaveBeenCalled();
-  });
-});
-
 /*
  * WCAG 1.4.10 Reflow (v0.22.1). The bubble used to be an absolutely positioned 24rem box, which
  * widened the page at 320px even while invisible. Closed it is now display:none; open it is
@@ -176,7 +127,6 @@ describe("hint placement (reflow)", () => {
 
   for (const [name, el] of [
     ["InfoHint", <InfoHint key="i">Everyone with a seat.</InfoHint>],
-    ["ArchetypeChip", <ArchetypeChip key="a" archetype="Ascending" />],
   ] as const) {
     it(`${name}: closed takes no layout; open is fixed, never absolute`, () => {
       render(el);

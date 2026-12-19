@@ -1,24 +1,6 @@
-// CRS (Career Readiness Signal) UI — shared source of truth, consumed by advisor-hub (and later
-// admin-hub) via transpilePackages + @source. The action components (AskStella, OutreachBuilder,
-// SendEmail) take their server actions as injected props (AskStellaFn / GenerateOutreachFn) — the
-// server actions themselves stay in the host hub, not the package.
+// CRS (Career Readiness Score) screens, shared by the Admin Hub and the Advisor Hub. Client-safe: types,
+// pure helpers and views. The server-side client (sign-in, token cache, reads, the sample-data adapter)
+// is a separate entry point, "@steppingstone/hub-kit/crs-server", so it never reaches a browser bundle.
 export * from "./types";
-export * from "./archetypes";
-export * from "./constants";
-export * from "./insights";
-export * from "./api";
-export * from "./ArchetypeChip";
-export * from "./PrintButton";
-export * from "./ExecutiveOverviewView";
-export * from "./YearOverviewView";
-export * from "./StudentListView";
-export * from "./StudentDetailView";
-export * from "./AskStella";
-export * from "./OutreachBuilder";
-export * from "./SendEmail";
-
-// `NarrativePoint` is declared in BOTH ./types (the public shape carried by InstitutionOverview,
-// with `recommendation`) and ./insights (an internal {what, soWhat} used only inside that module).
-// Both files are a pure move from advisor-hub; this explicit re-export resolves the star-export
-// ambiguity in favor of the public ./types one (what advisor-hub always consumed).
-export type { NarrativePoint } from "./types";
+export * from "./derive";
+export * from "./ui";
