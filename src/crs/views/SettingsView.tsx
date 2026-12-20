@@ -6,20 +6,29 @@
  *
  * Readiness is REAL (getActiveConfig, previewConfigChange: rpc/config_active, v_config_versions,
  * rpc/config_preview_summary); it falls back to the labelled reference package only if CRS returns no
- * configuration. Thresholds can be changed here to preview who would change status, but nothing is saved:
- * saving from the Admin Hub isn't built in CRS yet. Groups & outreach is REAL, view only.
+ * configuration. Thresholds and groups are saved, and earlier versions rolled back, through the hub's `save` and
+ * `rollBack` server actions (saveSettings, rollBackSettings: the CRS settings API). Without them (CRS_SETTINGS_URL
+ * unset) the screen previews only.
  *
- * Left out: the signals editor (deferred), prompt editing, the model card, "Add a group".
+ * Every save carries a one-line note. A threshold change moves students, so CRS saves it only with the preview
+ * totals the screen showed; when CRS's own count differs it answers "confirm" with fresh totals, shown here
+ * before a second click saves.
+ *
+ * Left out: editing the grid, the signals editor (deferred), prompt editing, the model card, "Add a group".
  */
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Badge } from "../../Badge";
 import { Button } from "../../Button";
 import { Card } from "../../Card";
 import type {
   CrsActiveConfig,
   CrsConfigPreviewRow,
+  CrsGroupEdit,
   CrsGroupRow,
   CrsLevel,
+  CrsSettingsCounts,
+  CrsSettingsResult,
+  CrsSettingsSaveOptions,
   CrsStatusRow,
   CrsThresholds,
   Sample,
@@ -34,6 +43,137 @@ export interface SettingsViewProps {
   statuses: CrsStatusRow[];
   /** Server action: "who changes" for unsaved thresholds. Nothing is saved. */
   preview: (thresholds: CrsThresholds) => Promise<Sample<CrsConfigPreviewRow[]>>;
+  /** Server action: save edited thresholds or groups as a new version. Absent: saving is off for this deployment. */
+  save?: (change: { thresholds?: CrsThresholds; groups?: CrsGroupEdit[] }, opts: CrsSettingsSaveOptions) => Promise<CrsSettingsResult>;
+  /** Server action: restore an earlier version as a new version. Absent: rolling back is off. */
+  rollBack?: (version: string, opts: CrsSettingsSaveOptions) => Promise<CrsSettingsResult>;
+}
+
+const MAX_NOTE = 200;
+const OFF_NOTE = "Saving isn't switched on for this deployment.";
+const INPUT =
+  "h-9 rounded-lg border border-[color-mix(in_srgb,var(--color-muted)_55%,var(--color-border))] bg-bg/60 px-2 text-sm text-fg focus:border-brand/70 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand";
+
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "pending" }
+  | { kind: "confirm"; counts: CrsSettingsCounts; errors: string[] }
+  | { kind: "errors"; errors: string[] }
+  | { kind: "saved"; version: string; reclassify: boolean };
+
+function plural(n: number, one: string, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The note, the save button and what CRS answered. `run` makes the call; a "confirm" answer shows CRS's totals and a
+ * second button that sends them back as `expected`. A gap in the grid (no_row) can't be confirmed.
+ */
+function SaveControls({
+  label,
+  confirmLabel,
+  disabled,
+  run,
+  onSaved,
+  expected,
+}: {
+  label: string;
+  confirmLabel: string;
+  disabled: boolean;
+  run: (opts: CrsSettingsSaveOptions) => Promise<CrsSettingsResult>;
+  onSaved?: (version: string) => void;
+  /** Totals already shown to staff (the threshold preview), sent with the first click. */
+  expected?: { up: number; down: number; group: number };
+}) {
+  const noteId = useId();
+  const [note, setNote] = useState("");
+  const [state, setState] = useState<SaveState>({ kind: "idle" });
+  const trimmed = note.trim();
+  const noteError = trimmed.length > MAX_NOTE ? `Keep the note to ${MAX_NOTE} characters.` : null;
+  const busy = state.kind === "pending";
+
+  async function send(exp?: { up: number; down: number; group: number }) {
+    setState({ kind: "pending" });
+    try {
+      const r = await run({ summary: trimmed, ...(exp ? { expected: exp } : {}) });
+      if (r.status === "saved") {
+        setState({ kind: "saved", version: r.version, reclassify: r.reclassify });
+        setNote("");
+        onSaved?.(r.version);
+      } else if (r.status === "confirm") setState({ kind: "confirm", counts: r.preview, errors: r.errors });
+      else setState({ kind: "errors", errors: r.status === "unchanged" ? ["Nothing differs from the live version."] : r.errors });
+    } catch {
+      setState({ kind: "errors", errors: ["CRS couldn't be reached. Nothing was saved. Try again."] });
+    }
+  }
+
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <label htmlFor={noteId} className="text-xs font-medium text-fg">
+        Note for the version history (required)
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          id={noteId}
+          type="text"
+          value={note}
+          maxLength={MAX_NOTE + 50}
+          onChange={(e) => {
+            setNote(e.target.value);
+            if (state.kind !== "pending") setState({ kind: "idle" });
+          }}
+          placeholder="One line on what this change does"
+          className={`${INPUT} min-w-0 flex-1`}
+        />
+        <Button onClick={() => send(expected)} disabled={disabled || busy || !trimmed || Boolean(noteError)}>
+          {busy ? "Saving…" : label}
+        </Button>
+      </div>
+      <div aria-live="polite" className="text-sm">
+        {noteError ? <p className="text-xs text-red">{noteError}</p> : null}
+        {state.kind === "saved" ? (
+          <p className="text-fg">
+            Saved as version <b>{state.version}</b>.{" "}
+            {state.reclassify ? "Every active student is being re-scored." : "No one is re-scored."}
+          </p>
+        ) : null}
+        {state.kind === "errors" ? (
+          <div role="alert" className="text-red">
+            <p className="font-medium">Not saved:</p>
+            <ul className="list-disc pl-5">
+              {state.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {state.kind === "confirm" ? (
+          <div className="flex flex-col gap-2 rounded-lg border border-border p-3" data-testid="settings-confirm">
+            <p className="text-fg">
+              CRS counts this change moving <b>{plural(state.counts.up, "student")} up</b> a status,{" "}
+              <b>{plural(state.counts.down, "student")} down</b>, and{" "}
+              <b>{plural(state.counts.group, "student")}</b> to another group only.
+            </p>
+            {state.counts.no_row ? (
+              <p role="alert" className="text-red">
+                {plural(state.counts.no_row, "student")} would have no grid row. This can&apos;t be saved until the grid
+                covers them.
+              </p>
+            ) : (
+              <div>
+                <Button
+                  onClick={() => send({ up: state.counts.up, down: state.counts.down, group: state.counts.group })}
+                  disabled={!trimmed || Boolean(noteError)}
+                >
+                  {confirmLabel}
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 type Band = keyof CrsThresholds;
@@ -77,7 +217,26 @@ function thresholdError(t: CrsThresholds): string | null {
   return null;
 }
 
-export function SettingsView({ config, groups, statuses, preview }: SettingsViewProps) {
+function toEdit(g: CrsGroupRow): CrsGroupEdit {
+  return {
+    engagement_group_id: g.engagement_group_id,
+    name: g.name,
+    engagement: g.engagement ?? "",
+    outreach: g.outreach,
+    active: g.active,
+    sort_order: g.sort_order,
+  };
+}
+
+function groupEditError(edits: CrsGroupEdit[]): string | null {
+  for (const g of edits) {
+    if (!g.name.trim()) return `${g.engagement_group_id}: every group needs a label.`;
+    if (!Number.isInteger(g.sort_order) || g.sort_order < 0) return `${g.engagement_group_id}: list position must be a whole number, 0 or more.`;
+  }
+  return null;
+}
+
+export function SettingsView({ config, groups, statuses, preview, save, rollBack }: SettingsViewProps) {
   const cfg = config.data;
   const names = groupNames(groups);
   const live = cfg.history.find((v) => v.live) ?? null;
@@ -87,6 +246,12 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
   const [rowsSample, setRowsSample] = useState(false);
   const [pending, setPending] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const savedGroups = useMemo(() => [...groups].sort((a, b) => a.sort_order - b.sort_order).map(toEdit), [groups]);
+  const [groupEdits, setGroupEdits] = useState<CrsGroupEdit[]>(savedGroups);
+  const [rollingBack, setRollingBack] = useState<string | null>(null);
+  const [rolledBack, setRolledBack] = useState<{ from: string; to: string } | null>(null);
+  const canSave = Boolean(save) && !config.sample;
+  const canRollBack = Boolean(rollBack) && !config.sample;
 
   const changes = useMemo(() => {
     let n = 0;
@@ -97,7 +262,18 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
   const invalid = thresholdError(thresholds);
   const showNoRow = Boolean(rows?.some((r) => r.no_row > 0));
   const gridRows = cfg.grid.filter((r) => r.year === year).sort((a, b) => a.combination - b.combination);
-  const sortedGroups = [...groups].sort((a, b) => a.sort_order - b.sort_order);
+  const groupChanges = groupEdits.filter((g) => {
+    const was = savedGroups.find((x) => x.engagement_group_id === g.engagement_group_id);
+    return !was || (Object.keys(g) as (keyof CrsGroupEdit)[]).some((k) => g[k] !== was[k]);
+  }).length;
+  const groupInvalid = groupEditError(groupEdits);
+  const previewTotals = rows
+    ? rows.reduce((t, r) => ({ up: t.up + r.status_up, down: t.down + r.status_down, group: t.group + r.group_only }), { up: 0, down: 0, group: 0 })
+    : undefined;
+
+  function setGroup(id: string, patch: Partial<CrsGroupEdit>) {
+    setGroupEdits((list) => list.map((g) => (g.engagement_group_id === id ? { ...g, ...patch } : g)));
+  }
   const statusList = (statuses.length ? statuses : DEFAULT_STATUSES).slice().sort((a, b) => a.sort_order - b.sort_order);
 
   function setValue(band: Band, bound: Bound, raw: string) {
@@ -133,7 +309,8 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
               Readiness settings {config.sample ? <SampleDataNote /> : null}
             </h2>
             <p className="mt-0.5 text-sm text-muted">
-              One configuration for every school. Saving makes a new version and re-scores every student.
+              One configuration for every school. Saving a threshold change makes a new version and re-scores every
+              student.
             </p>
           </div>
           <span className="rounded-full border border-border px-3 py-1 text-xs text-muted">
@@ -147,26 +324,34 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
             <b className="text-fg">
               {changes} unsaved {changes === 1 ? "change" : "changes"}
             </b>
-            <span className="text-muted"> · Saving from the Admin Hub isn&apos;t built yet in CRS.</span>
+            {canSave ? (
+              <span className="text-muted"> · Preview first to see who moves; CRS checks the count again when you save.</span>
+            ) : (
+              <span className="text-muted"> · {config.sample ? "This is the reference package, not CRS's live settings." : OFF_NOTE}</span>
+            )}
           </div>
-          <div className="flex gap-2">
-            <Button
-              variant="subtle"
-              onClick={() => {
-                setThresholds(cfg.thresholds);
-                setRows(null);
-              }}
-              disabled={changes === 0}
-            >
-              Discard
-            </Button>
-            <Button disabled aria-describedby="crs-save-note">
-              Save as a new version
-            </Button>
-          </div>
-          <p id="crs-save-note" className="w-full text-xs text-faint">
-            Saving from the Admin Hub isn&apos;t built yet in CRS.
-          </p>
+          <Button
+            variant="subtle"
+            onClick={() => {
+              setThresholds(cfg.thresholds);
+              setRows(null);
+            }}
+            disabled={changes === 0}
+          >
+            Discard
+          </Button>
+          {canSave && save ? (
+            <SaveControls
+              label="Save as a new version"
+              confirmLabel="Confirm and save"
+              disabled={changes === 0 || Boolean(invalid)}
+              expected={previewTotals}
+              run={(opts) => save({ thresholds }, opts)}
+              onSaved={() => setRows(null)}
+            />
+          ) : (
+            <Button disabled>Save as a new version</Button>
+          )}
         </Card>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -371,6 +556,13 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
           <h3 className="mb-3 flex items-center gap-2 font-display text-sm font-semibold text-fg">
             Version history {config.sample ? <SampleDataNote /> : null}
           </h3>
+          <div aria-live="polite">
+            {rolledBack ? (
+              <p className="mb-2 text-sm text-fg">
+                Rolled back to {rolledBack.from}: saved as version <b>{rolledBack.to}</b>.
+              </p>
+            ) : null}
+          </div>
           <ul className="divide-y divide-border-soft">
             {cfg.history.map((v) => (
               <li key={v.version} className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
@@ -385,15 +577,36 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
                 {v.live ? (
                   <Badge tone="green">Live</Badge>
                 ) : (
-                  <Button size="sm" variant="ghost" disabled aria-describedby="crs-save-note">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!canRollBack}
+                    aria-expanded={canRollBack ? rollingBack === v.version : undefined}
+                    onClick={() => setRollingBack((cur) => (cur === v.version ? null : v.version))}
+                  >
                     Roll back to {v.version}
                   </Button>
                 )}
+                {canRollBack && rollBack && rollingBack === v.version ? (
+                  <div className="w-full">
+                    <SaveControls
+                      label={`Roll back to ${v.version}`}
+                      confirmLabel="Confirm and roll back"
+                      disabled={false}
+                      run={(opts) => rollBack(v.version, opts)}
+                      onSaved={(saved) => {
+                        setRollingBack(null);
+                        setRolledBack({ from: v.version, to: saved });
+                      }}
+                    />
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
+          {!canRollBack ? <p className="mt-2 text-xs text-faint">{config.sample ? "Rolling back needs CRS's live settings." : OFF_NOTE}</p> : null}
           <p className="mt-2 text-xs text-faint">
-            Rolling back saves a new version with the old values, so history is never lost. Every stored result keeps
+            Rolling back saves a new version with that version&apos;s groups, thresholds and grid, so history is never lost. Every stored result keeps
             the version it was scored with.
           </p>
         </Card>
@@ -406,7 +619,8 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
             Engagement groups &amp; outreach
           </h2>
           <p className="mt-0.5 text-sm text-muted">
-            Labels, engagements and list position are read live: changing them never re-scores anyone.
+            Saving a change to labels, engagements, outreach or list position makes a new version but never re-scores
+            anyone.
           </p>
         </div>
 
@@ -420,6 +634,7 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
           </p>
           <div className="overflow-x-auto">
             <table className="w-full border-separate border-spacing-0 text-sm">
+              <caption className="sr-only">Engagement groups</caption>
               <thead>
                 <tr>
                   <th scope="col" className={TH}>Id</th>
@@ -431,21 +646,106 @@ export function SettingsView({ config, groups, statuses, preview }: SettingsView
                 </tr>
               </thead>
               <tbody>
-                {sortedGroups.map((g) => (
+                {groupEdits.map((g) => (
                   <tr key={g.engagement_group_id}>
                     <th scope="row" className={`${TD} text-left font-mono text-xs font-medium text-fg`}>
                       {g.engagement_group_id}
                     </th>
-                    <td className={`${TD} text-fg`}>{g.name}</td>
-                    <td className={`${TD} text-muted`}>{g.engagement || "None"}</td>
-                    <td className={TD}>{g.outreach ? "Yes" : "No"}</td>
-                    <td className={TD}>{g.active ? "Yes" : "No"}</td>
-                    <td className={`${TD} tabular-nums`}>{g.sort_order}</td>
+                    {canSave ? (
+                      <>
+                        <td className={TD}>
+                          <input
+                            type="text"
+                            aria-label={`${g.engagement_group_id} label`}
+                            value={g.name}
+                            onChange={(e) => setGroup(g.engagement_group_id, { name: e.target.value })}
+                            className={`${INPUT} w-44`}
+                          />
+                        </td>
+                        <td className={TD}>
+                          <textarea
+                            aria-label={`${g.engagement_group_id} recommended engagement`}
+                            value={g.engagement}
+                            rows={2}
+                            onChange={(e) => setGroup(g.engagement_group_id, { engagement: e.target.value })}
+                            className={`${INPUT} h-auto w-72 py-1.5`}
+                          />
+                        </td>
+                        <td className={TD}>
+                          <input
+                            type="checkbox"
+                            aria-label={`${g.engagement_group_id} outreach`}
+                            checked={g.outreach}
+                            onChange={(e) => setGroup(g.engagement_group_id, { outreach: e.target.checked })}
+                            className="size-4 accent-brand"
+                          />
+                        </td>
+                        <td className={TD}>
+                          <input
+                            type="checkbox"
+                            aria-label={`${g.engagement_group_id} active`}
+                            checked={g.active}
+                            onChange={(e) => setGroup(g.engagement_group_id, { active: e.target.checked })}
+                            className="size-4 accent-brand"
+                          />
+                        </td>
+                        <td className={TD}>
+                          <input
+                            type="number"
+                            min={0}
+                            step={1}
+                            inputMode="numeric"
+                            aria-label={`${g.engagement_group_id} list position`}
+                            value={Number.isFinite(g.sort_order) ? g.sort_order : ""}
+                            onChange={(e) =>
+                              setGroup(g.engagement_group_id, { sort_order: e.target.value === "" ? Number.NaN : Number(e.target.value) })
+                            }
+                            className={`${INPUT} w-20`}
+                          />
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className={`${TD} text-fg`}>{g.name}</td>
+                        <td className={`${TD} text-muted`}>{g.engagement || "None"}</td>
+                        <td className={TD}>{g.outreach ? "Yes" : "No"}</td>
+                        <td className={TD}>{g.active ? "Yes" : "No"}</td>
+                        <td className={`${TD} tabular-nums`}>{g.sort_order}</td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {groupInvalid ? (
+            <p role="alert" className="mt-2 text-xs text-red">
+              {groupInvalid}
+            </p>
+          ) : null}
+          <p className="mt-2 text-xs text-faint">
+            Outreach on means Stella drafts tailored messages for the group. Staff can start outreach to any group.
+          </p>
+          {canSave && save ? (
+            <div className="mt-3 flex flex-col gap-2 border-t border-border-soft pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <b className="text-fg">
+                  {groupChanges} {groupChanges === 1 ? "group" : "groups"} changed
+                </b>
+                <Button variant="subtle" onClick={() => setGroupEdits(savedGroups)} disabled={groupChanges === 0}>
+                  Discard
+                </Button>
+              </div>
+              <SaveControls
+                label="Save groups as a new version"
+                confirmLabel="Confirm and save"
+                disabled={groupChanges === 0 || Boolean(groupInvalid)}
+                run={(opts) => save({ groups: groupEdits }, opts)}
+              />
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-faint">{config.sample ? "Editing groups needs CRS's live settings." : OFF_NOTE}</p>
+          )}
           <p className="mt-2 text-xs text-faint">
             A group can&apos;t be switched off while a grid row points to it. Not Started has outreach off: these
             students haven&apos;t signed in yet.

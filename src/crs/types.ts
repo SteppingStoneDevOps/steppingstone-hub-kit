@@ -369,6 +369,39 @@ export interface CrsActiveConfig {
   history: CrsConfigVersion[];
 }
 
+/** A group as the Groups & outreach screen edits it (prompts and anything else CRS holds are kept as they are). */
+export interface CrsGroupEdit {
+  engagement_group_id: string;
+  name: string;
+  engagement: string;
+  outreach: boolean;
+  active: boolean;
+  sort_order: number;
+}
+
+/** Preview totals summed over schools, as the settings API counts them. */
+export interface CrsSettingsCounts {
+  up: number;
+  down: number;
+  group: number;
+  /** Students the change would leave with no grid row (a gap in the grid). */
+  no_row?: number;
+}
+
+/** How a save or roll back went (settings API: 200 saved, 409 confirm, 422 invalid or unchanged). */
+export type CrsSettingsResult =
+  | { status: "saved"; version: string; reclassify: boolean; enqueued: number; preview: CrsSettingsCounts | null }
+  | { status: "confirm"; preview: CrsSettingsCounts; errors: string[] }
+  | { status: "invalid" | "unchanged"; errors: string[] };
+
+/** What the screen sends with a save or roll back. */
+export interface CrsSettingsSaveOptions {
+  /** One-line note for the version history (required, at most 200 characters). */
+  summary: string;
+  /** The preview totals the screen showed; required by CRS for a threshold or grid change. */
+  expected?: { up: number; down: number; group: number };
+}
+
 /** "Who would change" for an unsaved edit, per school. */
 export interface CrsConfigPreviewRow {
   school_id: string;
@@ -489,6 +522,10 @@ export interface CrsConfigActiveRow {
 export interface CrsConfigVersionRow {
   version: string;
   created_by: string | null;
+  /** Display name sent with the save (230); null for versions saved before. */
+  created_by_name?: string | null;
+  /** The one-line note sent with the save (230). */
+  summary?: string | null;
   created_at: string;
   published_at: string | null;
   live: boolean;

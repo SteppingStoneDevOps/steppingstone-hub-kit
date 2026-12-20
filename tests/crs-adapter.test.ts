@@ -15,6 +15,8 @@ import {
   getStudentFoundationPieces,
   previewConfigChange,
   retryOutreachDraft,
+  rollBackSettings,
+  saveSettings,
   STAFF_BROADCAST_START,
   startOutreachJob,
   toGroupContext,
@@ -23,7 +25,7 @@ import {
 type Call = { kind: string; path: string; query?: CrsQuery; body?: unknown; method?: string };
 
 /** A fake client answering by path. */
-function fake(routes: Record<string, unknown>, opts: { outreachOn?: boolean } = {}) {
+function fake(routes: Record<string, unknown>, opts: { outreachOn?: boolean; settingsOn?: boolean } = {}) {
   const calls: Call[] = [];
   const answer = (path: string) => {
     if (!(path in routes)) throw new Error(`unexpected read ${path}`);
@@ -49,6 +51,11 @@ function fake(routes: Record<string, unknown>, opts: { outreachOn?: boolean } = 
     outreach: async <T,>(method: string, path: string, o: { body?: unknown; query?: CrsQuery } = {}) => {
       calls.push({ kind: "outreach", method, path, body: o.body, query: o.query });
       return answer(`${method} ${path}`) as T;
+    },
+    settingsOn: opts.settingsOn ?? true,
+    settings: async <T,>(path: string, body: unknown) => {
+      calls.push({ kind: "settings", path, body });
+      return answer(`settings ${path}`) as { status: number; body: T };
     },
   };
   return { client, calls };
@@ -491,5 +498,94 @@ describe("client: post and the outreach API", () => {
     const c = createCrsClient({ getSessionToken: async () => "hub", signInUrl: "s", apiUrl: "a" });
     expect(c.outreachOn).toBe(false);
     await expect(c.outreach("GET", "outreach/jobs/x")).rejects.toMatchObject({ kind: "not_configured" });
+  });
+});
+
+describe("settings save and roll back", () => {
+  const groups = [
+    { id: "EG00", name: "On Track", engagement: "", outreach: false, active: true, sort_order: 0, broadcast_prompt: "p0", personalized_prompt: "" },
+    { id: "EG04", name: "Ready to Convert", engagement: "Outcome", outreach: true, active: true, sort_order: 4, broadcast_prompt: "p4", personalized_prompt: "q4" },
+  ];
+  const active = {
+    version: "v3",
+    created_by: "u",
+    created_at: "x",
+    published_at: null,
+    config: {
+      thresholds: { note: "keep me", foundation: { medium_from: 40, high_from: 75 }, momentum: { medium_from: 30, high_from: 65 } },
+      engagement_groups: groups,
+      grid: { rows: [] },
+    },
+  };
+  const saved = { status: 200, body: { status: "saved", version: "v4", reclassify: true, enqueued: 12, preview: { up: 1, down: 2, group: 3, no_row: 0 } } };
+
+  it("sends whole thresholds with the note, the counts and who saved", async () => {
+    const { client, calls } = fake({ "rpc/config_active": [active], "settings settings/save": saved });
+    const t = { foundation: { medium_from: 45, high_from: 75 }, momentum: { medium_from: 30, high_from: 65 } };
+    const r = await saveSettings(client, { thresholds: t }, { summary: "F medium 45", expected: { up: 1, down: 2, group: 3 } }, " Will Reardon ");
+    expect(r).toEqual({ status: "saved", version: "v4", reclassify: true, enqueued: 12, preview: { up: 1, down: 2, group: 3, no_row: 0 } });
+    expect(calls.find((c) => c.kind === "settings")!.body).toEqual({
+      edits: { thresholds: { note: "keep me", ...t } },
+      summary: "F medium 45",
+      expected: { up: 1, down: 2, group: 3 },
+      by_name: "Will Reardon",
+    });
+  });
+
+  it("sends every live group whole, keeping prompts, with the edited fields", async () => {
+    const { client, calls } = fake({ "rpc/config_active": [active], "settings settings/save": saved });
+    await saveSettings(
+      client,
+      { groups: [{ engagement_group_id: "EG04", name: "Ready to Launch", engagement: "New", outreach: false, active: true, sort_order: 1 }] },
+      { summary: "Rename" },
+    );
+    const body = calls.find((c) => c.kind === "settings")!.body as { edits: { engagement_groups: unknown[] }; by_name?: string; expected?: unknown };
+    expect(body.edits.engagement_groups).toEqual([
+      groups[0],
+      { ...groups[1], name: "Ready to Launch", engagement: "New", outreach: false, sort_order: 1 },
+    ]);
+    expect(body.by_name).toBeUndefined();
+    expect(body.expected).toBeUndefined();
+  });
+
+  it("maps confirm, invalid and unchanged", async () => {
+    const t = active.config.thresholds as never;
+    for (const [reply, want] of [
+      [{ status: 409, body: { status: "confirm", preview: { up: 5, down: 0, group: 1, no_row: 2 }, errors: ["confirm"] } }, { status: "confirm", preview: { up: 5, down: 0, group: 1, no_row: 2 }, errors: ["confirm"] }],
+      [{ status: 422, body: { status: "invalid", errors: ["one", "two"] } }, { status: "invalid", errors: ["one", "two"] }],
+      [{ status: 422, body: { status: "unchanged", errors: ["nothing changed"] } }, { status: "unchanged", errors: ["nothing changed"] }],
+    ] as const) {
+      const { client } = fake({ "rpc/config_active": [active], "settings settings/save": reply });
+      expect(await saveSettings(client, { thresholds: t }, { summary: "n" })).toEqual(want);
+    }
+  });
+
+  it("rolls back by version; an unknown version comes back as invalid with CRS's words", async () => {
+    const ok = fake({ "settings settings/rollback": saved });
+    expect((await rollBackSettings(ok.client, "v1", { summary: "back" }, "Will")).status).toBe("saved");
+    expect(ok.calls[0]!.body).toEqual({ version: "v1", summary: "back", by_name: "Will" });
+
+    const missing = fake({
+      "settings settings/rollback": () => {
+        throw new CrsError("unavailable", "x", 404, "no such version");
+      },
+    });
+    expect(await rollBackSettings(missing.client, "v0", { summary: "back" })).toEqual({ status: "invalid", errors: ["no such version"] });
+
+    const down = fake({
+      "settings settings/rollback": () => {
+        throw new CrsError("unavailable", "x", 502, null);
+      },
+    });
+    await expect(rollBackSettings(down.client, "v0", { summary: "back" })).rejects.toBeInstanceOf(CrsError);
+  });
+
+  it("history carries the note and the saver's name", async () => {
+    const { client } = fake({
+      "rpc/config_active": [active],
+      v_config_versions: [{ version: "v3", created_by: "uuid", created_by_name: "Will Reardon", summary: "Tighter", created_at: "x", published_at: "y", live: true }],
+    });
+    const c = await getActiveConfig(client);
+    expect(c.data.history[0]).toEqual({ version: "v3", summary: "Tighter", saved_by: "Will Reardon", saved_at: "y", live: true });
   });
 });

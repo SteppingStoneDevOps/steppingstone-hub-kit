@@ -563,7 +563,7 @@ describe("SettingsView", () => {
     }));
     render(<SettingsView config={real} groups={GROUPS} statuses={[]} preview={preview} />);
     expect(screen.queryByText("Sample data")).toBeNull();
-    expect(screen.getAllByText(/Saving from the Admin Hub isn.t built yet in CRS\./).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Saving isn.t switched on for this deployment\./).length).toBeGreaterThan(0);
     expect(screen.getByText(/Saved by lynn/)).toBeTruthy();
     expect(screen.getByText("Reference package")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Roll back to 2026-12-17.1" }).hasAttribute("disabled")).toBe(true);
@@ -574,6 +574,134 @@ describe("SettingsView", () => {
     expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["↑ 4", "↓ 9", "2", "3"]);
     expect(screen.queryByText("Sample data")).toBeNull();
     await expectClean();
+  });
+});
+
+describe("SettingsView: save and roll back", () => {
+  const live: Sample<CrsActiveConfig> = {
+    sample: false,
+    data: {
+      version: "2026-12-19.1",
+      thresholds: REFERENCE_THRESHOLDS,
+      grid: REFERENCE_GRID,
+      history: [
+        { version: "2026-12-19.1", summary: "Tighter Momentum", saved_by: "Will Reardon", saved_at: "2026-12-19T00:00:00Z", live: true },
+        { version: "2026-12-17.1", summary: "Reference package", saved_by: "System", saved_at: "2026-12-17T00:00:00Z", live: false },
+      ],
+    },
+  };
+  const noPreview = vi.fn();
+
+  it("saves thresholds with the previewed totals and a note", async () => {
+    const user = userEvent.setup();
+    const preview = vi.fn(async () => ({
+      sample: false as const,
+      data: [
+        { school_id: "a", school_name: "A", status_up: 1, status_down: 2, group_only: 3, no_row: 0 },
+        { school_id: "b", school_name: "B", status_up: 4, status_down: 0, group_only: 1, no_row: 0 },
+      ],
+    }));
+    const save = vi.fn(async () => ({ status: "saved" as const, version: "2026-12-19.2", reclassify: true, enqueued: 40, preview: null }));
+    render(<SettingsView config={live} groups={GROUPS} statuses={[]} preview={preview} save={save} rollBack={vi.fn()} />);
+    const m = screen.getByLabelText("Momentum medium from");
+    await user.clear(m);
+    await user.type(m, "35");
+    const btn = screen.getByRole("button", { name: "Save as a new version" }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true); // no note yet
+    await user.click(screen.getByRole("button", { name: "Preview: who changes" }));
+    await screen.findByRole("rowheader", { name: "B" });
+    await user.type(screen.getAllByLabelText(/Note for the version history/)[0]!, "Momentum medium from 35");
+    await user.click(btn);
+    expect(save).toHaveBeenCalledWith(
+      { thresholds: { foundation: { medium_from: 40, high_from: 75 }, momentum: { medium_from: 35, high_from: 65 } } },
+      { summary: "Momentum medium from 35", expected: { up: 5, down: 2, group: 4 } },
+    );
+    expect(await screen.findByText(/Every active student is being re-scored/)).toBeTruthy();
+    expect(screen.getByText("2026-12-19.2")).toBeTruthy();
+    await expectClean();
+  });
+
+  it("shows CRS's fresh counts on confirm and resends them; shows every error at once", async () => {
+    const user = userEvent.setup();
+    const save = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "confirm", preview: { up: 7, down: 1, group: 0, no_row: 0 }, errors: ["confirm the preview"] })
+      .mockResolvedValueOnce({ status: "invalid", errors: ["thresholds: medium_from must be below high_from", "grid: Year 2 row 4 missing"] });
+    render(<SettingsView config={live} groups={GROUPS} statuses={[]} preview={noPreview} save={save} rollBack={vi.fn()} />);
+    const f = screen.getByLabelText("Foundation high from");
+    await user.clear(f);
+    await user.type(f, "80");
+    await user.type(screen.getAllByLabelText(/Note for the version history/)[0]!, "Foundation high from 80");
+    await user.click(screen.getByRole("button", { name: "Save as a new version" }));
+    expect(save.mock.calls[0]![1]).toEqual({ summary: "Foundation high from 80" });
+    const box = await screen.findByTestId("settings-confirm");
+    expect(box.textContent).toMatch(/7 students up a status, 1 student down, and 0 students to another group only/);
+    await user.click(within(box).getByRole("button", { name: "Confirm and save" }));
+    expect(save.mock.calls[1]![1]).toEqual({ summary: "Foundation high from 80", expected: { up: 7, down: 1, group: 0 } });
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "thresholds: medium_from must be below high_from",
+      "grid: Year 2 row 4 missing",
+    ]);
+  });
+
+  it("can't confirm when the change leaves students with no grid row", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn(async () => ({ status: "confirm" as const, preview: { up: 0, down: 0, group: 0, no_row: 3 }, errors: [] }));
+    render(<SettingsView config={live} groups={GROUPS} statuses={[]} preview={noPreview} save={save} rollBack={vi.fn()} />);
+    const f = screen.getByLabelText("Foundation high from");
+    await user.clear(f);
+    await user.type(f, "80");
+    await user.type(screen.getAllByLabelText(/Note for the version history/)[0]!, "x");
+    await user.click(screen.getByRole("button", { name: "Save as a new version" }));
+    const box = await screen.findByTestId("settings-confirm");
+    expect(box.textContent).toMatch(/3 students would have no grid row/);
+    expect(within(box).queryByRole("button")).toBeNull();
+  });
+
+  it("edits groups and sends every group whole", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn(async () => ({ status: "saved" as const, version: "2026-12-19.2", reclassify: false, enqueued: 0, preview: null }));
+    render(<SettingsView config={live} groups={GROUPS} statuses={[]} preview={noPreview} save={save} rollBack={vi.fn()} />);
+    await expectClean();
+    const label = screen.getByLabelText("EG04 label");
+    await user.clear(label);
+    await user.type(label, "Ready to Launch");
+    await user.click(screen.getByLabelText("EG05 outreach"));
+    expect(screen.getByText("2 groups changed")).toBeTruthy();
+    await user.type(screen.getAllByLabelText(/Note for the version history/)[1]!, "Rename EG04, EG05 outreach off");
+    await user.click(screen.getByRole("button", { name: "Save groups as a new version" }));
+    const [change, opts] = save.mock.calls[0]! as unknown as [{ groups: { engagement_group_id: string; name: string; outreach: boolean }[] }, unknown];
+    expect(change.groups).toHaveLength(4);
+    expect(change.groups.find((g) => g.engagement_group_id === "EG04")!.name).toBe("Ready to Launch");
+    expect(change.groups.find((g) => g.engagement_group_id === "EG05")!.outreach).toBe(false);
+    expect(opts).toEqual({ summary: "Rename EG04, EG05 outreach off" });
+    expect(await screen.findByText(/No one is re-scored/)).toBeTruthy();
+  });
+
+  it("rolls back an earlier version with a note", async () => {
+    const user = userEvent.setup();
+    const rollBack = vi.fn(async () => ({ status: "saved" as const, version: "2026-12-19.3", reclassify: true, enqueued: 12, preview: null }));
+    render(<SettingsView config={live} groups={GROUPS} statuses={[]} preview={noPreview} save={vi.fn()} rollBack={rollBack} />);
+    const open = screen.getByRole("button", { name: "Roll back to 2026-12-17.1" });
+    await user.click(open);
+    const item = within(open.closest("li")!);
+    await user.type(item.getByLabelText(/Note for the version history/), "Back to the reference package");
+    const buttons = item.getAllByRole("button", { name: "Roll back to 2026-12-17.1" });
+    expect(buttons).toHaveLength(2);
+    await user.click(buttons[1]!);
+    expect(rollBack).toHaveBeenCalledWith("2026-12-17.1", { summary: "Back to the reference package" });
+    expect(await screen.findByText(/Rolled back to 2026-12-17.1: saved as version/)).toBeTruthy();
+    await expectClean();
+  });
+
+  it("sample config: no inputs to save, groups read only", () => {
+    render(
+      <SettingsView config={{ ...live, sample: true }} groups={GROUPS} statuses={[]} preview={noPreview} save={vi.fn()} rollBack={vi.fn()} />,
+    );
+    expect(screen.queryByLabelText(/Note for the version history/)).toBeNull();
+    expect(screen.queryByLabelText("EG04 label")).toBeNull();
+    expect((screen.getByRole("button", { name: "Roll back to 2026-12-17.1" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
