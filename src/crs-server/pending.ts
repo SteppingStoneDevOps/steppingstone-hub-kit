@@ -23,6 +23,7 @@ import type {
   CrsGridRow,
   CrsGroupContext,
   CrsGroupContextResponse,
+  CrsGroupEdit,
   CrsOutreachDraft,
   CrsOutreachEffect,
   CrsOutreachJobDraft,
@@ -30,6 +31,9 @@ import type {
   CrsReviewCounts,
   CrsSchoolCalendar,
   CrsSchoolInsights,
+  CrsSettingsCounts,
+  CrsSettingsResult,
+  CrsSettingsSaveOptions,
   CrsStudentActivity,
   CrsThresholds,
   Sample,
@@ -637,8 +641,8 @@ export async function getActiveConfig(client: CrsClient): Promise<Sample<CrsActi
     grid: cfg.grid?.rows ?? [],
     history: versions.map((v) => ({
       version: v.version,
-      summary: null,
-      saved_by: v.created_by ?? "Unknown",
+      summary: v.summary?.trim() || null,
+      saved_by: v.created_by_name?.trim() || v.created_by || "Unknown",
       saved_at: v.published_at ?? v.created_at,
       live: Boolean(v.live),
     })),
@@ -676,6 +680,101 @@ export async function previewConfigChange(
       no_row: num(r.no_row),
     })),
   );
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Settings save and roll back (real: the settings API, CRS_SETTINGS_URL; staff only)
+// ---------------------------------------------------------------------------------------------------
+
+function counts(v: unknown): CrsSettingsCounts | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const out: CrsSettingsCounts = { up: num(o.up as number), down: num(o.down as number), group: num(o.group as number) };
+  if (o.no_row != null) out.no_row = num(o.no_row as number);
+  return out;
+}
+
+function errorList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((e): e is string => typeof e === "string" && e.trim() !== "") : [];
+}
+
+/** The settings API's reply as the screen shows it. */
+function toSettingsResult(status: number, body: Record<string, unknown>): CrsSettingsResult {
+  const errors = errorList(body.errors);
+  if (status === 200 && body.status === "saved") {
+    return {
+      status: "saved",
+      version: String(body.version ?? ""),
+      reclassify: body.reclassify === true,
+      enqueued: num(body.enqueued as number),
+      preview: counts(body.preview),
+    };
+  }
+  if (status === 409 || body.status === "confirm") {
+    return { status: "confirm", preview: counts(body.preview) ?? { up: 0, down: 0, group: 0 }, errors };
+  }
+  return { status: body.status === "unchanged" ? "unchanged" : "invalid", errors: errors.length ? errors : ["CRS didn't save the change."] };
+}
+
+/** Call the settings API; a 400 or 404 (CRS explains in its `error` text) comes back as invalid, not thrown. */
+async function callSettings(client: CrsClient, path: string, body: unknown): Promise<CrsSettingsResult> {
+  try {
+    const res = await client.settings<Record<string, unknown>>(path, body);
+    return toSettingsResult(res.status, res.body ?? {});
+  } catch (err) {
+    if (isCrsError(err) && (err.status === 400 || err.status === 404)) {
+      return { status: "invalid", errors: [err.serverMessage ?? "CRS refused the change."] };
+    }
+    throw err;
+  }
+}
+
+function saveBody(opts: CrsSettingsSaveOptions, byName: string | undefined) {
+  return {
+    summary: opts.summary,
+    ...(opts.expected ? { expected: { up: opts.expected.up, down: opts.expected.down, group: opts.expected.group } } : {}),
+    ...(byName?.trim() ? { by_name: byName.trim() } : {}),
+  };
+}
+
+/**
+ * Save edited thresholds and/or groups as a new version (POST /settings/save). Each part goes whole, in the shape
+ * rpc/config_active returns: the live thresholds with the edited bands, and the live groups with the edited fields
+ * (prompts and anything else on a group are kept). Groups CRS doesn't hold are not added.
+ */
+export async function saveSettings(
+  client: CrsClient,
+  change: { thresholds?: CrsThresholds; groups?: CrsGroupEdit[] },
+  opts: CrsSettingsSaveOptions,
+  byName?: string,
+): Promise<CrsSettingsResult> {
+  const active = await getConfigActive(client);
+  if (!active) return { status: "invalid", errors: ["CRS returned no live configuration to change."] };
+  const cfg = active.config as { thresholds?: Record<string, unknown>; engagement_groups?: Array<Record<string, unknown>> };
+  const edits: Record<string, unknown> = {};
+  if (change.thresholds) {
+    edits.thresholds = { ...(cfg.thresholds ?? {}), foundation: change.thresholds.foundation, momentum: change.thresholds.momentum };
+  }
+  if (change.groups) {
+    const live = cfg.engagement_groups ?? [];
+    if (!live.length) return { status: "invalid", errors: ["CRS returned no engagement groups to change."] };
+    const byId = new Map(change.groups.map((g) => [g.engagement_group_id, g]));
+    edits.engagement_groups = live.map((g) => {
+      const e = byId.get(String(g.id));
+      return e ? { ...g, name: e.name, engagement: e.engagement, outreach: e.outreach, active: e.active, sort_order: e.sort_order } : g;
+    });
+  }
+  return callSettings(client, "settings/save", { edits, ...saveBody(opts, byName) });
+}
+
+/** Restore an earlier version's groups, thresholds and grid as a new version (POST /settings/rollback). */
+export async function rollBackSettings(
+  client: CrsClient,
+  version: string,
+  opts: CrsSettingsSaveOptions,
+  byName?: string,
+): Promise<CrsSettingsResult> {
+  return callSettings(client, "settings/rollback", { version, ...saveBody(opts, byName) });
 }
 
 // ---------------------------------------------------------------------------------------------------

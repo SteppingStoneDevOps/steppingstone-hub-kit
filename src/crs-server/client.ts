@@ -66,6 +66,8 @@ export interface CrsClientOptions {
   apiUrl: string | undefined;
   /** The hub passes process.env.CRS_OUTREACH_URL. Unset: the outreach API is off (QA) and the adapter uses fixtures. */
   outreachUrl?: string | undefined;
+  /** The hub passes process.env.CRS_SETTINGS_URL. Unset: saving and rolling back the settings is off. */
+  settingsUrl?: string | undefined;
   fetch?: typeof fetch;
   /** Milliseconds since the epoch; injectable for tests. */
   now?: () => number;
@@ -90,6 +92,14 @@ export interface CrsClient {
    * once) and 403 (`not_available`).
    */
   outreach<T>(method: "GET" | "POST" | "PATCH", path: string, opts?: { body?: unknown; query?: CrsQuery; text?: boolean }): Promise<T>;
+  /** True when CRS_SETTINGS_URL is set (saving the scoring settings is on for this deployment). */
+  readonly settingsOn: boolean;
+  /**
+   * POST to the settings API with the CRS token. 200, 409 (confirm the preview) and 422 (invalid, unchanged) come
+   * back as { status, body } for the screen to show. Anything else raises CrsError as `outreach` does, with CRS's
+   * `error` text as `serverMessage` (400, 404 unknown version).
+   */
+  settings<T>(path: string, body: unknown): Promise<{ status: number; body: T }>;
 }
 
 /** Refresh when the token has less than this left (hub-integration.md section 3). */
@@ -146,6 +156,7 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
   const signInUrl = opts.signInUrl ?? "";
   const apiUrl = (opts.apiUrl ?? "").replace(/\/+$/, "");
   const outreachUrl = (opts.outreachUrl ?? "").replace(/\/+$/, "");
+  const settingsUrl = (opts.settingsUrl ?? "").replace(/\/+$/, "");
 
   function assertConfigured(): void {
     if (!signInUrl || !apiUrl) {
@@ -220,7 +231,7 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
     path: string,
     query: CrsQuery | undefined,
     count: boolean,
-    init: { method?: string; body?: unknown; base?: string; accept?: string; readErrorMessage?: boolean } = {},
+    init: { method?: string; body?: unknown; base?: string; accept?: string; readErrorMessage?: boolean; okStatuses?: number[] } = {},
   ): Promise<Response> {
     const url = `${init.base ?? apiUrl}/${path.replace(/^\/+/, "")}${buildQuery(query)}`;
     const attempt = async (s: CachedSession): Promise<Response> => {
@@ -245,7 +256,7 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
     if (res.status === 401) res = await attempt(await getSession(true));
     if (res.status === 401) throw new CrsError("session_ended", "CRS refused the token after a fresh sign-in", 401);
     if (res.status === 403) throw new CrsError("not_available", `CRS refused the read (${path})`, 403);
-    if (!res.ok) {
+    if (!res.ok && !init.okStatuses?.includes(res.status)) {
       const said = init.readErrorMessage ? await errorText(res) : null;
       throw new CrsError("unavailable", `CRS read failed (${path}, ${res.status})`, res.status, said);
     }
@@ -281,6 +292,24 @@ export function createCrsClient(opts: CrsClientOptions): CrsClient {
         readErrorMessage: true,
       });
       return (o.text ? await res.text() : await res.json()) as T;
+    },
+    settingsOn: Boolean(settingsUrl),
+    async settings<T>(path: string, body: unknown) {
+      if (!settingsUrl) throw new CrsError("not_configured", "CRS_SETTINGS_URL is not set");
+      const res = await read(path, undefined, false, {
+        method: "POST",
+        body,
+        base: settingsUrl,
+        readErrorMessage: true,
+        okStatuses: [409, 422],
+      });
+      let parsed: T;
+      try {
+        parsed = (await res.json()) as T;
+      } catch {
+        throw new CrsError("unavailable", `CRS settings returned an unreadable reply (${res.status})`, res.status);
+      }
+      return { status: res.status, body: parsed };
     },
   };
 }

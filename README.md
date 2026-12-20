@@ -82,6 +82,24 @@ Raise Your Hand slot drops below the title or a long name at 320px instead of wi
   use it. With the light tokens brand `#05698f`, green `#057064`, yellow `#7f5408`, red `#c0253f`,
   muted `#526178` every chip is at least 4.95:1 on bg, panel and panel-2 in both themes.
 
+## CRS: settings save and roll back (v0.27.0, 2026-12-19)
+
+The Admin Hub's CRS settings save through CRS's settings API (`CRS_SETTINGS_URL`, staff only; CRS PR #56).
+- `createCrsClient({ settingsUrl })` and `client.settings(path, body)`: 200, 409 and 422 come back as
+  `{ status, body }`; anything else raises `CrsError` with CRS's `error` text. `client.settingsOn` is false when
+  the URL is unset.
+- `saveSettings(client, { thresholds?, groups? }, { summary, expected? }, byName?)` sends each edited part whole
+  (the live thresholds with the edited bands; every live group with the edited label, engagement, outreach,
+  active and list position, prompts kept). `rollBackSettings(client, version, opts, byName?)` restores a version
+  as a new one. Both return `CrsSettingsResult` (saved, confirm with fresh totals, invalid or unchanged with every
+  error); a 400 or 404 comes back as invalid.
+- `SettingsView` takes optional `save` and `rollBack` server actions. With them, and a live (not sample) config,
+  thresholds and groups are editable, every save needs a note (200 characters at most), a threshold save sends
+  the previewed totals as `expected`, and a "confirm" answer shows CRS's counts before a second click saves. A
+  gap in the grid (`no_row`) can't be confirmed. Without them the screen previews only.
+- Version history shows the note and the saver's name (`v_config_versions.summary`, `created_by_name`).
+- The grid, prompts and adding groups stay read only.
+
 ## CRS: engagement brief not shown (v0.26.2, 2026-12-19)
 
 The group's engagement brief (`engagement_group_engagement`, e.g. "More directive with urgency …") only feeds

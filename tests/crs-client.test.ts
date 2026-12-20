@@ -228,3 +228,51 @@ describe("CRS client: outreach errors", () => {
     expect(err.serverMessage).toBeNull();
   });
 });
+
+describe("CRS client: settings", () => {
+  function settingsClient(reply: (url: string, init: RequestInit) => Response, settingsUrl = "https://settings.example/") {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const client = createCrsClient({
+      getSessionToken: async () => HUB_TOKEN,
+      signInUrl: SIGNIN,
+      apiUrl: API,
+      settingsUrl,
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url);
+        calls.push({ url: u, init: init ?? {} });
+        return u === SIGNIN ? signedIn() : reply(u, init ?? {});
+      }) as unknown as typeof fetch,
+      now: () => NOW,
+    });
+    return { client, calls };
+  }
+
+  it("posts with the CRS token and returns 200, 409 and 422 with their bodies", async () => {
+    for (const [status, body] of [
+      [200, { status: "saved", version: "v4" }],
+      [409, { status: "confirm", preview: { up: 1, down: 0, group: 0, no_row: 0 } }],
+      [422, { status: "invalid", errors: ["a", "b"] }],
+    ] as const) {
+      const { client, calls } = settingsClient(() => json(body, status));
+      expect(client.settingsOn).toBe(true);
+      expect(await client.settings("settings/save", { edits: {} })).toEqual({ status, body });
+      const call = calls[calls.length - 1]!;
+      expect(call.url).toBe("https://settings.example/settings/save");
+      expect(call.init.method).toBe("POST");
+      expect((call.init.headers as Record<string, string>).Authorization).toBe("Bearer crs-1");
+      expect(call.init.body).toBe(JSON.stringify({ edits: {} }));
+    }
+  });
+
+  it("raises other failures with CRS's error text, and is off without a URL", async () => {
+    const { client } = settingsClient(() => json({ error: "no such version" }, 404));
+    const err = await client.settings("settings/rollback", { version: "x" }).catch((e) => e);
+    expect(err).toBeInstanceOf(CrsError);
+    expect(err.status).toBe(404);
+    expect(err.serverMessage).toBe("no such version");
+
+    const off = settingsClient(() => json({}), "").client;
+    expect(off.settingsOn).toBe(false);
+    expect((await off.settings("settings/save", {}).catch((e) => e)).kind).toBe("not_configured");
+  });
+});
